@@ -307,7 +307,8 @@ layout = [
     # dro_units.py --watch (started by arcrunner_postgui.hal) switches G21/G20 on each flip,
     # and user_periodic.py relabels the button UNITS MM / UNITS INCH.
     ("UNITS\\MM", "toggle-halpin qtplasmac.units_toggle"),
-    ("PARK", park_code),
+    # Slot 15: was PARK, renamed to SAFE PARK at Torban's request (Dec 27, 2026).
+    keep_renamed(["PARK"], "SAFE\\PARK", park_code),
     ("ARC\\MANUAL", "%./open_manual.py"),
     ("QT\\MANUAL", "user-manual"),
     # Slot 18, beside QT MANUAL: toggles qtplasmac.laser_touch; arcrunner_postgui.hal turns

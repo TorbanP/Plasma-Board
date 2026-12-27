@@ -200,3 +200,61 @@ try:
 except Exception:
     pass
 # ---- end ArcRunner preview zoom correction ----
+
+# ---- ArcRunner user-button hover tooltips ----
+# QtPlasmaC runs user_periodic.py about every 100 ms, inside the screen.
+# QtPlasmaC's own tooltips (qtvcp/lib/qtplasmac/tooltips.py) only say
+# "User button #N configured in the SETTINGS tab" for every user button, and it
+# rewrites them whenever the SETTINGS "Tool tips" checkbox changes.
+# This block gives each ArcRunner user button a plain-English description.
+# Buttons are matched by their code (then by their name), so moving a button to
+# another slot keeps the right tooltip. Empty slots get no tooltip.
+# When "Tool tips" is switched off, QtPlasmaC's cleared tooltips are left alone.
+try:
+    _tip_by_code = [
+        ('window_ctl.py fullscreen', 'Toggle fullscreen window mode'),
+        ('window_ctl.py close', 'Close ArcRunner (QtPlasmaC)'),
+        ('probe-test', 'Touch off the sheet with the float switch and hold at pierce height for 10 s (no arc)'),
+        ('single-cut', 'Quick straight-line cut without loading a G-code file'),
+        ('cut-type', 'Return to normal G-code program cutting mode'),
+        ('torch-pulse', 'Fire the plasma torch for 0.5 s in place to test arc and air'),
+        ('framing', 'Dry-run the outer bounding box of the loaded part with the torch off'),
+        ('change-consumables', 'While paused, move the torch to the front edge to change consumables; press again to return'),
+        ('toggle-halpin qtplasmac.ext_out_0', 'Open the sub-tank air valve (OUT4) to raise the water table level'),
+        ('toggle-halpin qtplasmac.ext_out_1', 'Open the drain/vent valve (OUT5) to lower the water table level'),
+        ('toggle-halpin qtplasmac.ext_out_2', 'Toggle automatic water-table drain after the job completes'),
+        ('toggle-halpin qtplasmac.units_toggle', 'Switch DRO and jog units between millimeters (G21) and inches (G20)'),
+        ('open_manual.py', 'Open the ArcRunner Operator & Setup Manual (PDF)'),
+        ('user-manual', 'Open the built-in LinuxCNC QtPlasmaC documentation'),
+        ('toggle-halpin qtplasmac.laser_touch', 'Toggle between Plasma Torch mode and 5 V Alignment Laser mode (applies the laser X/Y offset; synced with gamepad LB+A / LB+B)'),
+    ]
+    # G-code buttons are matched by name, because their coordinates can change.
+    _tip_by_name = {
+        'LASER HEIGHT': 'Move Z to the laser alignment height',
+        'GOTO HOME': 'Rapid the torch to machine zero (X0 Y0) at safe Z height',
+        'PARK': 'Move the gantry out of the way to a safe position for loading and unloading material',
+        'SAFE PARK': 'Move the gantry out of the way to a safe position for loading and unloading material',
+    }
+    if self.w.chk_tool_tips.isChecked():
+        try:
+            _tip_codes = self.iniButtonCodes
+        except Exception:
+            _tip_codes = []
+        for _n in range(1, 21):
+            _tb = self.w['button_{}'.format(_n)]
+            _tc = ((_tip_codes[_n] if _n < len(_tip_codes) else '') or '').strip().lower()
+            _tn = ' '.join(_tb.text().split()).upper()
+            _want = ''
+            if _tc:
+                if _tn in _tip_by_name:
+                    _want = _tip_by_name[_tn]
+                else:
+                    for _key, _txt in _tip_by_code:
+                        if _key in _tc:
+                            _want = _txt
+                            break
+            if _tb.toolTip() != _want:
+                _tb.setToolTip(_want)
+except Exception:
+    pass
+# ---- end ArcRunner user-button hover tooltips ----

@@ -18,3 +18,37 @@
 
 self.laserTouchPin = self.h.newpin('laser_touch', hal.HAL_BIT, hal.HAL_OUT)
 self.unitsTogglePin = self.h.newpin('units_toggle', hal.HAL_BIT, hal.HAL_OUT)
+
+# ---- ArcRunner toggle-halpin fix ----
+# When a "toggle-halpin" user button is pressed, QtPlasmaC 2.9.10 runs
+# invert_pin_state(). For qtplasmac.ext_out_0..2 (WATER UP / WATER DOWN /
+# AUTO DRAIN) it flips the pin through the screen's own pin object, which is
+# allowed for an OUT pin. For every other pin it calls hal.set_p(), and HAL
+# refuses to write an OUT pin ("pin ... is not writable"). That is why
+# UNITS MM and TORCH MODE showed:
+#   HAL Pin Error: Invalid code for user button 14, failed to toggle HAL pin:
+#   qtplasmac.units_toggle pin not writable.
+# The pins must stay OUT pins: qtplasmac.laser_touch drives the signal that
+# feeds the mode latch in arcrunner_postgui.hal, and an input pin cannot.
+# So this wraps invert_pin_state(): our two pins are flipped through their own
+# pin objects (same way QtPlasmaC flips ext_out_0..2), and every other pin is
+# handed to QtPlasmaC's original invert_pin_state() unchanged.
+#
+# Note: QtPlasmaC runs this file with exec() inside a function, so names set
+# here are not visible later inside a nested function. Everything the wrapper
+# needs is therefore stored on self and looked up through default arguments.
+self.arcrunnerOrigInvert = self.invert_pin_state
+self.arcrunnerOwnPins = {
+    'qtplasmac.laser_touch': self.laserTouchPin,
+    'qtplasmac.units_toggle': self.unitsTogglePin,
+}
+
+def _arcrunner_invert_pin_state(halpin, _self=self):
+    pin = _self.arcrunnerOwnPins.get(halpin)
+    if pin is None:
+        return _self.arcrunnerOrigInvert(halpin)
+    pin.set(not pin.get())
+    _self.set_button_color()
+
+self.invert_pin_state = _arcrunner_invert_pin_state
+# ---- end ArcRunner toggle-halpin fix ----
