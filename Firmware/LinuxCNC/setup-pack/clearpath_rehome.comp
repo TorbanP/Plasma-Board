@@ -38,6 +38,10 @@ Behavior:
   - HLFB steady LOW > fault-timeout (default 65 ms) while enabled trips
     amp-fault-out; dropping Enable (F2 off, E-Stop, or re-arm pulse) never
     trips an amp fault.
+  - Whenever machine-on is FALSE while any joint is still homed (e.g. after an
+    amp-fault or following error, which disables motion without sending
+    EMC_TASK_STATE_OFF), machine-off-out pulses halui.machine.off so
+    VOLATILE_HOME=1 unhomes all four joints automatically.
   - Homing X or Y alone while Z is unhomed or below z-safe-min is blocked:
     abort-out is held TRUE (to halui.abort) until the blocked homing has
     actually stopped, and z-unsafe-msg stays TRUE while the blocked homing
@@ -70,7 +74,10 @@ pin in  bit   x_hlfb          "X ClearPath HLFB input (7I76E IN5, active HIGH)";
 pin in  bit   y1_hlfb         "Y1 ClearPath HLFB input (7I76E IN6, active HIGH)";
 pin in  bit   y2_hlfb         "Y2 ClearPath HLFB input (7I76E IN7, active HIGH)";
 
-pin in  bit   z_homed         "joint.3.homed (used for Z-safe check before X/Y solo rehome)";
+pin in  bit   z_homed         "joint.3.homed (used for Z-safe check and volatile-unhome safety)";
+pin in  bit   x_homed         "joint.0.homed (used with y1/y2/z-homed to unhome volatile axes when motion disables)";
+pin in  bit   y1_homed        "joint.1.homed";
+pin in  bit   y2_homed        "joint.2.homed";
 pin in  float z_pos_fb        "joint.3.pos-fb in machine units (Z=0 at top hardstop, negative down)";
 
 // --- Outputs: Enable ---
@@ -94,6 +101,7 @@ pin out bit   y2_amp_fault_out "To joint.2.amp-fault-in";
 pin out bit   abort_out       "To halui.abort: held TRUE while a Z-unsafe X/Y homing is still in progress";
 pin out bit   z_unsafe_msg    "TRUE while an X/Y homing request is blocked because Z is low/unhomed";
 pin out bit   z_is_safe       "Diagnostic: TRUE when Z is homed and at/above z-safe-min";
+pin out bit   machine_off_out "To halui.machine.off: pulsed TRUE while machine-on is FALSE and any joint is still homed";
 
 // --- Outputs: Diagnostics & HLFB Duty Telemetry ---
 pin out s32   z_state         "Z state: 0=OFF 1=NORMAL 2=REARM_OFF 3=BLANK 4=SEEKING 5=HARDSTOP_FOUND 6=RELEASED 7=Z_BLOCKED";
@@ -181,6 +189,7 @@ variable double ta_y1 = 0.0;
 variable double ta_y2 = 0.0;
 
 variable int    prev_machine_on = 0;
+variable double t_unhome_pulse = 0.0;
 
 function _ fp;
 
@@ -351,6 +360,15 @@ FUNCTION(_) {
         abort_out = 0;
         z_unsafe_msg = 0;
 
+        if (z_homed || x_homed || y1_homed || y2_homed) {
+            machine_off_out = (t_unhome_pulse < 0.100) ? 1 : 0;
+            t_unhome_pulse += dt;
+            if (t_unhome_pulse >= 0.150) t_unhome_pulse = 0.0;
+        } else {
+            machine_off_out = 0;
+            t_unhome_pulse = 0.0;
+        }
+
         z_state = st_z;
         x_state = st_x;
         y1_state = st_y1;
@@ -359,6 +377,10 @@ FUNCTION(_) {
         prev_machine_on = 0;
         return;
     }
+
+    // Machine is ON: never assert halui.machine.off
+    machine_off_out = 0;
+    t_unhome_pulse = 0.0;
 
     // 4. Rising edge of machine_on: enter NORMAL with enable blanking
     if (!prev_machine_on) {

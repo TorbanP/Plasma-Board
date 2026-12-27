@@ -61,6 +61,9 @@ setp clearpath-rehome.0.z-safe-min          -5.0     # Z must be homed and >= -5
 # --- Machine Power & Z-Safety Inputs (existing pncconf signals) ---
 net machine-is-on          => clearpath-rehome.0.machine-on
 net plasmac:axis-position  => clearpath-rehome.0.z-pos-fb
+net cp-x-homed             <= joint.0.homed           => clearpath-rehome.0.x-homed
+net cp-y1-homed            <= joint.1.homed           => clearpath-rehome.0.y1-homed
+net cp-y2-homed            <= joint.2.homed           => clearpath-rehome.0.y2-homed
 net cp-z-homed             <= joint.3.homed           => clearpath-rehome.0.z-homed
 
 # --- Joint Homing Active Inputs ---
@@ -109,3 +112,9 @@ net cp-z-fault      <= clearpath-rehome.0.z-amp-fault-out  => joint.3.amp-fault-
 # was assigned. If "show sig abort" shows one, use:  net abort <= clearpath-rehome.0.abort-out
 net cp-z-unsafe-abort <= clearpath-rehome.0.abort-out    => halui.abort
 net cp-z-unsafe-msg   <= clearpath-rehome.0.z-unsafe-msg => z-unsafe-notice.trigger
+
+# --- Unhome Volatile Axes on Any Motion Disable (amp-fault / following error) ---
+# LinuxCNC only unhomes VOLATILE_HOME=1 joints on STATE_OFF/ESTOP, not on amp-fault.
+# Pulsing halui.machine.off while !machine-on && any-joint-homed forces STATE_OFF so
+# LinuxCNC unhomes all 4 axes before the motors can be re-enabled in homing mode.
+net cp-volatile-unhome <= clearpath-rehome.0.machine-off-out => halui.machine.off
