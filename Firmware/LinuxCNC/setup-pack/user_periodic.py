@@ -778,3 +778,10 @@ except Exception:
     pass
 # ---- end ArcRunner laser crosshair ----
 
+# ---- ArcRunner plasma duty-cycle limiter ----
+try:
+    if getattr(self, 'arcrunnerDuty', None) is not None:
+        self.arcrunnerDuty.tick()
+except Exception:
+    pass
+# ---- end ArcRunner plasma duty-cycle limiter ----

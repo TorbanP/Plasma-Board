@@ -3,7 +3,8 @@
 # Always loaded: install-pack.sh adds "POSTGUI_HALFILE = arcrunner_postgui.hal"
 # under [HAL]. It does not need the gamepad, so LinuxCNC starts fine without it.
 # It runs after the QtPlasmaC screen has started, so the GUI pins made by
-# qtplasmac_custom.py (qtplasmac.laser_touch, qtplasmac.units_toggle) exist.
+# qtplasmac_custom.py (qtplasmac.laser_touch, qtplasmac.units_toggle,
+# qtplasmac.duty_hold) exist.
 #
 # What it does:
 #   1. Keeps one shared Torch/Laser mode latch (arcrunner.mode, a lut5 used as
@@ -19,19 +20,33 @@
 #      QtPlasmaC uses motion.digital-in-03, so leave that one alone.
 #   3. Starts dro_units.py --watch, which switches G21/G20 whenever the
 #      UNITS MM / UNITS INCH button flips qtplasmac.units_toggle.
+#   4. Publishes saved [LASER_OFFSET] on motion.analog-in-00 / 01.
+#   5. Plasma duty-cycle pre-pierce gate (duty_cycle.py):
+#        - Intercepts spindle.0.on -> plasmac.cutting-start and holds
+#          motion.feed-hold when qtplasmac.duty_hold is TRUE before a new cut.
+#        - Never interrupts a cut already in progress (once cutting-start is
+#          TRUE, it stays TRUE until M5 drops spindle.0.on).
+#        - Clears immediately on CYCLE STOP / E-stop (spindle.0.on -> FALSE).
 #
-# user_periodic.py shows the latch and the units on the two button labels.
+# user_periodic.py shows the latch, units, and duty-cycle indicator.
 
-# --- 1. Shared Torch/Laser mode latch -------------------------------------
-# edge   makes a short pulse on every change of its input (both = TRUE)
-# lut5   any logic of up to 5 inputs; here it is wired as a memory with
-#        toggle / force-torch / force-laser inputs (function 0x31323132)
-loadrt edge  names=arcrunner.touch-edge
-loadrt lut5  names=arcrunner.mode
+# --- 1. Shared Torch/Laser mode latch + duty-cycle RT components -----------
+# edge      makes a short pulse on every change of its input (both = TRUE)
+# lut5      programmable 5-input logic; all four ArcRunner LUTs are loaded
+#           together here because LinuxCNC allows only one loadrt per module.
+# timedelay holds motion.feed-hold for 50 ms on cooldown release so plasmac
+#           asserts its own plasmac.feed-hold on the next servo cycle first.
+loadrt edge      names=arcrunner.touch-edge
+loadrt lut5      names=arcrunner.mode,arcrunner.duty-cut-gate,arcrunner.duty-holding,arcrunner.duty-feedhold
+loadrt timedelay names=arcrunner.duty-hold-delay
 
 # addf runs each component every servo cycle. Without it the component does nothing.
-addf arcrunner.touch-edge  servo-thread
-addf arcrunner.mode        servo-thread
+addf arcrunner.touch-edge      servo-thread
+addf arcrunner.mode            servo-thread
+addf arcrunner.duty-cut-gate   servo-thread
+addf arcrunner.duty-holding    servo-thread
+addf arcrunner.duty-hold-delay servo-thread
+addf arcrunner.duty-feedhold   servo-thread
 
 setp arcrunner.touch-edge.both TRUE
 setp arcrunner.mode.function   0x31323132
@@ -61,3 +76,35 @@ loadusr -Wn dro_units python3 dro_units.py --watch
 # motion.digital-in-00 stays the Torch/Laser mode latch.
 net arcrunner-laser-offset-x  qtplasmac.laser_offset_x => motion.analog-in-00
 net arcrunner-laser-offset-y  qtplasmac.laser_offset_y => motion.analog-in-01
+
+# --- 5. Plasma duty-cycle pre-pierce gate ----------------------------------
+# Unlink only the destination pins from qtplasmac_comp.hal's signals so we
+# never edit system files. spindle.0.on stays on plasmac:cutting-start and
+# plasmac.feed-hold stays on plasmac:feed-hold.
+unlinkp plasmac.cutting-start
+unlinkp motion.feed-hold
+
+# duty-cut-gate (0xA2): out = S AND (C OR (NOT H))
+#   in-0 (S): spindle.0.on (plasmac:cutting-start)
+#   in-1 (H): qtplasmac.duty_hold (1 = hold before next cut)
+#   in-2 (C): feedback of duty-cut-gate.out (1 = cut already in progress)
+setp arcrunner.duty-cut-gate.function 0xA2
+net plasmac:cutting-start             => arcrunner.duty-cut-gate.in-0
+net arcrunner-duty-hold               qtplasmac.duty_hold          => arcrunner.duty-cut-gate.in-1
+net arcrunner-duty-cut-active         arcrunner.duty-cut-gate.out  => arcrunner.duty-cut-gate.in-2 plasmac.cutting-start
+
+# duty-holding (0x02): out = S AND (NOT C)  (1 while waiting at pierce point)
+setp arcrunner.duty-holding.function  0x02
+net plasmac:cutting-start             => arcrunner.duty-holding.in-0
+net arcrunner-duty-cut-active         => arcrunner.duty-holding.in-1
+net arcrunner-duty-holding            arcrunner.duty-holding.out   => arcrunner.duty-hold-delay.in
+
+# 50 ms off-delay bridges the 1-servo-cycle handoff to plasmac.feed-hold on resume
+setp arcrunner.duty-hold-delay.on-delay  0.0
+setp arcrunner.duty-hold-delay.off-delay 0.05
+
+# duty-feedhold (0x0E): out = in-0 OR in-1
+setp arcrunner.duty-feedhold.function 0x0E
+net arcrunner-duty-hold-delayed       arcrunner.duty-hold-delay.out => arcrunner.duty-feedhold.in-0
+net plasmac:feed-hold                 => arcrunner.duty-feedhold.in-1
+net arcrunner-motion-feed-hold        arcrunner.duty-feedhold.out   => motion.feed-hold

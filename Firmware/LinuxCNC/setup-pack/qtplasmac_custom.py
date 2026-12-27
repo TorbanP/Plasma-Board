@@ -594,3 +594,23 @@ try:
 except Exception:
     pass
 # ---- end ArcRunner hide the VM realtime-delay popup ----
+
+# ---- ArcRunner plasma duty-cycle limiter ----
+# Creates qtplasmac.duty_hold (HAL_BIT OUT) and initializes DutyCycleController
+# from duty_cycle.py. user_periodic.py calls self.arcrunnerDuty.tick() every ~100 ms.
+# arcrunner_postgui.hal wires qtplasmac.duty_hold into the pre-pierce HAL gate.
+try:
+    import os as _ar_duty_os
+    import sys as _ar_duty_sys
+    _ar_duty_dir = getattr(self.PATHS, 'CONFIGPATH', '') or _ar_duty_os.getcwd()
+    if _ar_duty_dir and _ar_duty_dir not in _ar_duty_sys.path:
+        _ar_duty_sys.path.insert(0, _ar_duty_dir)
+    import duty_cycle as _ar_duty_mod
+    self.arcrunnerDuty = _ar_duty_mod.DutyCycleController(self, hal, STATUS, linuxcnc)
+except Exception as _ar_duty_err:
+    self.arcrunnerDuty = None
+    try:
+        STATUS.emit('update-machine-log', 'Duty-cycle init error: {}'.format(_ar_duty_err), 'TIME')
+    except Exception:
+        pass
+# ---- end ArcRunner plasma duty-cycle limiter ----
