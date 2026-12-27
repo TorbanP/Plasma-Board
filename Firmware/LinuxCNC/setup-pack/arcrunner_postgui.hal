@@ -1,0 +1,54 @@
+# arcrunner_postgui.hal - ArcRunner setup pack (QtPlasmaC 2.9.10)
+#
+# Always loaded: install-pack.sh adds "POSTGUI_HALFILE = arcrunner_postgui.hal"
+# under [HAL]. It does not need the gamepad, so LinuxCNC starts fine without it.
+# It runs after the QtPlasmaC screen has started, so the GUI pins made by
+# qtplasmac_custom.py (qtplasmac.laser_touch, qtplasmac.units_toggle) exist.
+#
+# What it does:
+#   1. Keeps one shared Torch/Laser mode latch (arcrunner.mode, a lut5 used as
+#      a memory):
+#        - each press of the touchscreen TORCH MODE / LASER MODE button flips
+#          qtplasmac.laser_touch; every flip (on or off) becomes a short pulse
+#          that toggles the latch.
+#        - arcrunner-force-torch (gamepad LB + A, later) forces Torch Mode.
+#        - arcrunner-force-laser (gamepad LB + B, later) forces Laser Mode.
+#      The latch starts in Torch Mode every time LinuxCNC starts.
+#   2. Connects the latch to motion.digital-in-00, which M66 P0 reads in
+#      zero_x.ngc / zero_y.ngc / zero_xy.ngc (1 = Laser Mode, 0 = Torch Mode).
+#      QtPlasmaC uses motion.digital-in-03, so leave that one alone.
+#   3. Starts dro_units.py --watch, which switches G21/G20 whenever the
+#      UNITS MM / UNITS INCH button flips qtplasmac.units_toggle.
+#
+# user_periodic.py shows the latch and the units on the two button labels.
+
+# --- 1. Shared Torch/Laser mode latch -------------------------------------
+# edge   makes a short pulse on every change of its input (both = TRUE)
+# lut5   any logic of up to 5 inputs; here it is wired as a memory with
+#        toggle / force-torch / force-laser inputs (function 0x31323132)
+loadrt edge  names=arcrunner.touch-edge
+loadrt lut5  names=arcrunner.mode
+
+# addf runs each component every servo cycle. Without it the component does nothing.
+addf arcrunner.touch-edge  servo-thread
+addf arcrunner.mode        servo-thread
+
+setp arcrunner.touch-edge.both TRUE
+setp arcrunner.mode.function   0x31323132
+
+# Button pin -> edge detector -> latch toggle input
+net arcrunner-touch        qtplasmac.laser_touch    => arcrunner.touch-edge.in
+net arcrunner-touch-pulse  arcrunner.touch-edge.out => arcrunner.mode.in-0
+
+# Gamepad force inputs. Left unconnected (FALSE) until gamepad_postgui.hal is enabled.
+net arcrunner-force-torch  arcrunner.mode.in-1
+net arcrunner-force-laser  arcrunner.mode.in-2
+
+# --- 2. Latch -> motion.digital-in-00 (read by M66 P0) and feedback ---------
+# The feedback into in-3 lets the latch remember its last value.
+net arcrunner-laser-mode   arcrunner.mode.out => motion.digital-in-00 arcrunner.mode.in-3
+
+# --- 3. UNITS MM / UNITS INCH watcher --------------------------------------
+# -Wn dro_units waits until the watcher reports ready, and gives it a name.
+# The watcher records the button state at startup and does not change units then.
+loadusr -Wn dro_units python3 dro_units.py --watch

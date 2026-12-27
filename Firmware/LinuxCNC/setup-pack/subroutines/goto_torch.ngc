@@ -1,0 +1,16 @@
+(file goto_torch.ngc - LB + A - Torch Mode: torch nozzle onto work 0,0)
+(Safe-Z lift first, then move. G90 absolute, so repeated presses end at the same spot.)
+o<goto_torch> sub
+  (Unit scale: 1.0 in G21 mm mode, 1/25.4 in G20 inch mode)
+  o110 if [#<_metric> EQ 1]
+    #<scale> = 1.0
+  o110 else
+    #<scale> = [1.0 / 25.4]
+  o110 endif
+  (Lift Z to machine Z -10 mm, 10 mm below the top home switch, before any X/Y move)
+  G53 G0 Z[-10.0 * #<scale>]
+  (Torch nozzle onto work 0,0)
+  G90 G0 X0.0 Y0.0
+  (MSG, MODE: TORCH - zeroing at nozzle)
+o<goto_torch> endsub
+M2

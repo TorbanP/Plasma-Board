@@ -1,0 +1,139 @@
+# gamepad_postgui.hal - torban.ca QtPlasmaC gamepad jogging (LinuxCNC 2.9)
+#
+# READY-TO-ENABLE TEMPLATE. install-pack.sh copies this file into the config
+# folder but does NOT add it to POSTGUI_HALFILE, because "loadusr -W hal_input"
+# stops LinuxCNC from starting if the controller dongle is not plugged in.
+#
+# To enable it, once the 2.4 GHz dongle is plugged in and the controller name
+# below has been checked:
+#   1. Close LinuxCNC.
+#   2. In the .ini [HAL] section, add this line AFTER the existing
+#      POSTGUI_HALFILE lines, and AFTER "POSTGUI_HALFILE = arcrunner_postgui.hal"
+#      (this file uses the mode latch that arcrunner_postgui.hal creates):
+#        POSTGUI_HALFILE = gamepad_postgui.hal
+#   3. Start LinuxCNC again with the dongle plugged in.
+#
+# Torch/Laser mode: arcrunner_postgui.hal owns the shared mode latch and is the
+# only file that drives motion.digital-in-00. LB + A and LB + B below force that
+# same latch to Torch or Laser Mode, so the touchscreen TORCH MODE / LASER MODE
+# button, its label, and the zeroing subroutines always agree with the gamepad.
+#
+# Button map (safety first):
+#   Hold LB            dead-man slow jog, 500 mm/min, and modifier for buttons
+#   Hold RB            dead-man fast jog, 5000 mm/min
+#   Neither bumper     jog speed 0, sticks cannot move anything
+#   Left stick         X / Y proportional jog
+#   Right stick up/dn  Z proportional jog
+#   LB + X             zero X under the active torch / laser   (MDI 00)
+#   LB + Y             zero Y under the active torch / laser   (MDI 01)
+#   LB + Start         zero X and Y under the active torch / laser (MDI 02)
+#   LB + A             Torch Mode: safe-Z, torch nozzle to work 0,0 (MDI 03)
+#   LB + B             Laser Mode: safe-Z, laser crosshair to work 0,0 (MDI 04)
+#   Back / Select      pause / feed hold
+#   Cycle Start        intentionally NOT mapped (never fire the torch from the handheld)
+#
+# The MDI numbers above assume the five [HALUI] MDI_COMMAND lines written by
+# install-pack.sh are the first five in the .ini, in that order.
+
+# --- Gamepad: read the controller -----------------------------------------
+# loadusr -W waits until hal_input is ready. -KRAL asks for keys, relative
+# axes, absolute axes and LEDs. The quoted text is matched against the device
+# name, phys or id. Find the controller name with:
+#   grep -E '^(N|H):' /proc/bus/input/devices
+# Replace "X05" with a distinctive part of the EasySMX X05 Pro name if needed.
+# This is the first (only) hal_input device, so its pins are input.0.*
+loadusr -W hal_input -KRAL "X05"
+
+# --- Gamepad: helper components -------------------------------------------
+# mux4     picks the jog speed from the bumpers
+# and2     requires LB plus a button, so a bare button press does nothing
+# deadzone ignores tiny stick movement around center
+# scale    flips stick direction (gain -1)
+loadrt mux4     names=joy.speed-mux
+loadrt and2     names=joy.zero-x,joy.zero-y,joy.zero-xy,joy.goto-torch,joy.goto-laser
+loadrt deadzone names=joy.dz-x,joy.dz-y,joy.dz-z
+loadrt scale    names=joy.inv-y,joy.inv-z
+
+# addf runs each component every servo cycle. Without it the component does nothing.
+addf joy.speed-mux   servo-thread
+addf joy.dz-x        servo-thread
+addf joy.dz-y        servo-thread
+addf joy.dz-z        servo-thread
+addf joy.inv-y       servo-thread
+addf joy.inv-z       servo-thread
+addf joy.zero-x      servo-thread
+addf joy.zero-y      servo-thread
+addf joy.zero-xy     servo-thread
+addf joy.goto-torch  servo-thread
+addf joy.goto-laser  servo-thread
+
+# --- Dead-man speed selection (LB = slow, RB = fast) ----------------------
+# Speeds are mm/min on a metric machine:
+#   in0 = 0     neither bumper held
+#   in1 = 500   LB only (slow, about 20 IPM)
+#   in2 = 5000  RB only (fast, about 200 IPM)
+#   in3 = 500   both held, slow wins
+setp joy.speed-mux.in0 0
+setp joy.speed-mux.in1 500
+setp joy.speed-mux.in2 5000
+setp joy.speed-mux.in3 500
+net joy-lb    input.0.btn-tl => joy.speed-mux.sel0
+net joy-rb    input.0.btn-tr => joy.speed-mux.sel1
+net joy-speed joy.speed-mux.out => halui.axis.jog-speed
+
+# --- Sticks: deadband, direction, analog jog ------------------------------
+# threshold 0.08 means stick movement within +/-0.04 of center reads as zero.
+# Gamepads normally report stick UP as negative, so gain -1 makes push-up
+# jog Y+ and Z+. If up reads positive on your controller, change gain to 1.
+# Some controllers report the right stick vertical axis as abs-rz instead of abs-ry.
+setp joy.dz-x.threshold 0.08
+setp joy.dz-y.threshold 0.08
+setp joy.dz-z.threshold 0.08
+setp joy.inv-y.gain -1
+setp joy.inv-z.gain -1
+
+net joy-x-raw input.0.abs-x-position  => joy.dz-x.in
+net joy-x     joy.dz-x.out            => halui.axis.x.analog
+
+net joy-y-raw input.0.abs-y-position  => joy.dz-y.in
+net joy-y-dz  joy.dz-y.out            => joy.inv-y.in
+net joy-y     joy.inv-y.out           => halui.axis.y.analog
+
+net joy-z-raw input.0.abs-ry-position => joy.dz-z.in
+net joy-z-dz  joy.dz-z.out            => joy.inv-z.in
+net joy-z     joy.inv-z.out           => halui.axis.z.analog
+
+# --- LB-gated zeroing buttons ---------------------------------------------
+net joy-lb         => joy.zero-x.in0
+net joy-btn-x      input.0.btn-x     => joy.zero-x.in1
+net joy-zero-x     joy.zero-x.out    => halui.mdi-command-00
+
+net joy-lb         => joy.zero-y.in0
+net joy-btn-y      input.0.btn-y     => joy.zero-y.in1
+net joy-zero-y     joy.zero-y.out    => halui.mdi-command-01
+
+net joy-lb         => joy.zero-xy.in0
+net joy-btn-start  input.0.btn-start => joy.zero-xy.in1
+net joy-zero-xy    joy.zero-xy.out   => halui.mdi-command-02
+
+# --- LB + A / LB + B: shuttle moves and shared mode latch -----------------
+# LB + A runs goto_torch (MDI 03) and forces the shared latch to Torch Mode.
+# LB + B runs goto_laser (MDI 04) and forces the shared latch to Laser Mode.
+# The latch (arcrunner.mode, created by arcrunner_postgui.hal) holds its value
+# after the buttons are released, and the touchscreen TORCH MODE / LASER MODE
+# button toggles the same latch.
+# Do NOT connect anything else to motion.digital-in-00 here:
+# arcrunner_postgui.hal already drives it from the latch, and a HAL input pin
+# can only have one writer.
+net joy-lb          => joy.goto-torch.in0
+net joy-btn-a       input.0.btn-a      => joy.goto-torch.in1
+net joy-goto-torch  joy.goto-torch.out => halui.mdi-command-03
+net joy-goto-torch  => arcrunner-force-torch
+
+net joy-lb          => joy.goto-laser.in0
+net joy-btn-b       input.0.btn-b      => joy.goto-laser.in1
+net joy-goto-laser  joy.goto-laser.out => halui.mdi-command-04
+net joy-goto-laser  => arcrunner-force-laser
+
+# --- Back / Select: pause -------------------------------------------------
+net joy-pause input.0.btn-select => halui.program.pause

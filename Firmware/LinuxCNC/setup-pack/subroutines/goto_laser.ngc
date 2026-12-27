@@ -1,0 +1,18 @@
+(file goto_laser.ngc - LB + B - Laser Mode: laser crosshair onto work 0,0)
+(Safe-Z lift first, then move. G90 absolute, so repeated presses end at the same spot.)
+o<goto_laser> sub
+  (Unit scale: 1.0 in G21 mm mode, 1/25.4 in G20 inch mode)
+  o110 if [#<_metric> EQ 1]
+    #<scale> = 1.0
+  o110 else
+    #<scale> = [1.0 / 25.4]
+  o110 endif
+  (Lift Z to machine Z -10 mm, 10 mm below the top home switch, before any X/Y move)
+  G53 G0 Z[-10.0 * #<scale>]
+  (Move the torch to the saved laser offset, which puts the laser crosshair on work 0,0)
+  (LASER OFFSET: replace 0.0 = X offset in mm, 50.0 = Y offset in mm)
+  (Use your saved QtPlasmaC LASER_OFFSET values in mm and keep their signs)
+  G90 G0 X[0.0 * #<scale>] Y[50.0 * #<scale>]
+  (MSG, MODE: LASER - zeroing at laser crosshair)
+o<goto_laser> endsub
+M2

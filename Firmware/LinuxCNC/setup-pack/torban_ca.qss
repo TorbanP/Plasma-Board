@@ -1,0 +1,149 @@
+/* torban_ca.qss - torban.ca fonts for QtPlasmaC 2.9.10
+   Installed by install-pack.sh as <config>/qtplasmac_custom.qss.
+   QtPlasmaC appends qtplasmac_custom.qss to its standard stylesheet, so the
+   SETTINGS -> GUI COLORS (torban.ca colors in qtplasmac-metric.prefs) still apply.
+   Only fonts are changed here; no sizes are increased, so button text keeps fitting. */
+
+/* UI labels, buttons, tabs, menus: IBM Plex Sans */
+* {
+    font-family: "IBM Plex Sans";
+}
+
+/* Section titles: Oxanium (torban.ca display face) */
+#dro_label, #file_button_label,
+#machine_label, #button_label, #edit_label,
+#file_label, #jog_label, #cut_rec_label,
+#thc_label, #sensor_label, #arc_label,
+#control_label, #open_label, #mdi_label,
+#config_conf_lbl, #arc_conf_lbl, #thc_conf_lbl,
+#motion_conf_lbl, #probe_conf_lbl,
+#safety_conf_lbl, #scribe_conf_lbl,
+#spotting_conf_lbl, #utility_label, #gui_label,
+#camview_label, #conv_label, #stats_label,
+#pmx_stats_label, #machinelog_label,
+#material_label {
+    font-family: "Oxanium";
+    font-weight: 600;
+}
+
+/* Numeric readouts: IBM Plex Mono (dotted 0, distinct 1 / l / I) */
+DROLabel,
+#dro_label_x, #dro_label_y, #dro_label_z,
+#dro_label_a, #dro_label_b {
+    font-family: "IBM Plex Mono";
+    font-size: 16pt;
+    font-weight: 500;
+}
+
+#arc_voltage {
+    font-family: "IBM Plex Mono";
+    font-size: 32pt;
+    font-weight: 500;
+}
+
+QLineEdit, QDoubleSpinBox, QSpinBox, QAbstractSpinBox {
+    font-family: "IBM Plex Mono";
+}
+
+QPlainTextEdit, QTextEdit, QTextBrowser {
+    font-family: "IBM Plex Mono";
+}
+
+Calculator QLineEdit, KeyboardDialog QLineEdit {
+    font-family: "IBM Plex Mono";
+}
+
+/* Hide unused OHMIC PROBE toggle (mechanical float switch build) */
+#label_67, #ohmic_probe_enable {
+    max-width: 0px;
+    max-height: 0px;
+    min-width: 0px;
+    min-height: 0px;
+    margin: 0px;
+    padding: 0px;
+    border: none;
+    color: transparent;
+    background: transparent;
+}
+#ohmic_probe_enable::indicator {
+    width: 0px;
+    height: 0px;
+    border: none;
+    background: transparent;
+    image: none;
+}
+
+/* Taller bottom navigation tabs (MAIN / CONVERSATIONAL / PARAMETERS / SETTINGS / STATISTICS) for touchscreen fingers */
+QTabBar::tab {
+    min-height: 44px;
+    padding: 4px 12px;
+    font-size: 11pt;
+    font-weight: 600;
+}
+
+/* ArcRunner jog buttons - added to torban_ca.qss (QtPlasmaC 2.9.10)
+   Works together with the jog section of user_periodic.py, which clears the
+   per-button stylesheet QtPlasmaC puts on these six buttons, removes the stock
+   40x40 triangle icon and sets the text to the arrow + axis label.
+   Size: 60x60 px square (stock is locked at 40x40 in qtplasmac.ui). */
+
+#jog_x_minus, #jog_x_plus,
+#jog_y_minus, #jog_y_plus,
+#jog_z_minus, #jog_z_plus {
+    min-width: 60px;
+    max-width: 60px;
+    min-height: 60px;
+    max-height: 60px;
+    qproperty-iconSize: 0px 0px;
+    color: #00FF66;
+    background-color: #0A0F0D;
+    border: 2px solid #00FF66;
+    border-radius: 10px;
+    font-family: "Oxanium";
+    font-size: 13pt;
+    font-weight: 600;
+    padding: 0px;
+    margin: 0px;
+}
+
+#jog_x_minus:hover, #jog_x_plus:hover,
+#jog_y_minus:hover, #jog_y_plus:hover,
+#jog_z_minus:hover, #jog_z_plus:hover {
+    background-color: #0F2A1A;
+    border: 2px solid #66FFA6;
+    color: #66FFA6;
+}
+
+#jog_x_minus:pressed, #jog_x_plus:pressed,
+#jog_y_minus:pressed, #jog_y_plus:pressed,
+#jog_z_minus:pressed, #jog_z_plus:pressed {
+    background-color: #00FF66;
+    border: 2px solid #B9FFD6;
+    color: #0A0F0D;
+}
+
+#jog_x_minus:disabled, #jog_x_plus:disabled,
+#jog_y_minus:disabled, #jog_y_plus:disabled,
+#jog_z_minus:disabled, #jog_z_plus:disabled {
+    color: #3C5A48;
+    border: 2px solid #2A4034;
+    background-color: #0A0F0D;
+}
+
+/* CONTINUOUS (jog increment selector, QComboBox #jogincrements, fixed 128x40)
+   and FAST / SLOW (#jog_slow, fixed 40x40) at the top of the JOGGING panel.
+   With IBM Plex Sans at the stock 10 pt, CONTINUOUS is pushed right by the
+   stock 18 px left padding and loses its last letter, and FAST / SLOW are
+   wider than the 40 px button. A slightly smaller font and tighter horizontal
+   padding let all three labels fit without changing the widget sizes. */
+QComboBox#jogincrements {
+    font-size: 9pt;
+    padding-left: 4px;
+    padding-right: 2px;
+}
+
+#jog_slow {
+    font-size: 7pt;
+    padding-left: 0px;
+    padding-right: 0px;
+}

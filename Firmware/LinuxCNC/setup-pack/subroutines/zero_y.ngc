@@ -1,0 +1,20 @@
+(file zero_y.ngc - LB + Y - Zero Y under the active torch or laser)
+o<zero_y> sub
+  (Unit scale: 1.0 in G21 mm mode, 1/25.4 in G20 inch mode)
+  o110 if [#<_metric> EQ 1]
+    #<scale> = 1.0
+  o110 else
+    #<scale> = [1.0 / 25.4]
+  o110 endif
+  (Read the mode latch on motion.digital-in-00: 5399 = 1 Laser Mode, 0 Torch Mode)
+  M66 P0 L0
+  o100 if [#5399 EQ 1]
+    (LASER OFFSET: replace 50.0 = Y offset in mm, saved LASER_OFFSET Y, keep the sign)
+    G10 L20 P0 Y[50.0 * #<scale>]
+    (MSG, Zeroed Y under LASER)
+  o100 else
+    G10 L20 P0 Y0
+    (MSG, Zeroed Y under TORCH)
+  o100 endif
+o<zero_y> endsub
+M2

@@ -1,0 +1,1593 @@
+# ArcRunner — CNC Plasma Table Manual
+**Version 2.0 (2026-12-27) — ArcRunner 4'×4' CNC Plasma Table (Hypertherm Powermax 45XP) — Torban Peterson**
+*Controller: Lenovo ThinkCentre M720q • Motion: Mesa 7I76E Rev B + THCAD-10 • Drives: 4× Teknic ClearPath-SD • Plasma: Hypertherm Powermax 45XP*
+
+---
+
+## Quick Machine Identity Card
+
+| Parameter | Specification (Metric / Imperial) |
+|---|---|
+| **Controller PC** | Lenovo ThinkCentre M720q Tiny (`i5-8500T`, 16 GB DDR4, 256 GB NVMe, Intel GbE + Wi-Fi) |
+| **Operator Display** | ASUS VT229H 21.5" 1080p IPS Capacitive Touchscreen (`hid-multitouch`) |
+| **Operating System** | Official Debian 13 (Trixie) LinuxCNC 2.9.10 ISO (`PREEMPT-RT` kernel) |
+| **Motion & THC Boards** | Mesa 7I76E Rev B (`10.10.10.10`) + Mesa THCAD-10 (`0–10 V` unipolar, `F/32`) |
+| **Plasma Power Source** | Hypertherm Powermax 45XP (14-pin **CPC** [Circular Plastic Connector — Hypertherm's 14-pin CNC interface port], internal `50:1` voltage divider DIP) |
+| **Servo Drives** | 4× Teknic ClearPath-SD (`X`, `Y1` Master, `Y2` Slave, `Z`) — Step/Dir + Hardstop Homing |
+| **X / Y Drivetrain** | `ATP16XL050` (16T) → `ATP50XL050` (50T) XL belt (`3.125:1`) → `PSC1024` M1.0 24T pinion (`24.1274 mm/rev` / `0.9499 in/rev`) |
+| **Z Drivetrain** | Direct-drive leadscrew/ballscrew (placeholder `5.0 mm` / `0.1969 in` pitch — calibrate in Section 9) |
+| **Machine Scope / Cut Area** | **4'×4' Table (`1220 × 1220 mm` / `48.0 × 48.0 in`)** with Hypertherm Powermax 45XP *(separate 5'×10' table will likely use a different plasma cutter, divider/THCAD, and material table)* |
+| **Default Units** | Metric (`LINEAR_UNITS = mm`), full dual-unit workflow (`G21` mm / `G20` in) |
+| **CAM & File Transfer** | LightBurn (Custom GCode) + QtPlasmaC Conversational • Tailscale + Samba drop folder |
+| **Alignment Assist** | Always-on 5 V crosshair laser (5 V Logic PSU + `0.5–1 A` inline fuse) + QtPlasmaC 2-Point Plate Alignment |
+
+---
+
+## Table of Contents
+
+:::columns
+
+**Part I — Daily Operator's Guide**
+
+1. [Safety, Shop Environment & Water Table Rules](#1-safety-shop-environment--water-table-rules)
+2. [Daily Operation — Conversational Shapes, Laser Alignment & Plate Squaring](#2-daily-operation--conversational-shapes-laser-alignment--plate-squaring)
+3. [LightBurn → QtPlasmaC Workflow & Tailscale File Sharing](#3-lightburn--qtplasmac-workflow--tailscale-file-sharing)
+4. [QtPlasmaC Touchscreen Interface & Operator Walkthrough](#4-qtplasmac-touchscreen-interface--operator-walkthrough)
+5. [Hypertherm Powermax 45XP Mechanized Cut Charts (Metric + Imperial)](#5-hypertherm-powermax-45xp-mechanized-cut-charts-metric--imperial)
+6. [Consumable Wear Inspection, QtPlasmaC Statistics & Cut Quality Troubleshooting](#6-consumable-wear-inspection-qtplasmac-statistics--cut-quality-troubleshooting)
+
+**Part II — Build, Wiring & Installation**
+
+7. [Hardware Architecture, Jumper Audit & I/O Pin Map](#7-hardware-architecture-jumper-audit--io-pin-map)
+8. [Teknic ClearPath-SD Firmware, Configuration & Auto-Tune](#8-teknic-clearpath-sd-firmware-configuration--auto-tune)
+9. [Drivetrain Math, `STEP_SCALE` & Z-Axis Calibration (Metric + Imperial)](#9-drivetrain-math-step_scale--z-axis-calibration-metric--imperial)
+10. [Debian 13 + LinuxCNC 2.9.10 Installation & M720q Setup](#10-debian-13--linuxcnc-2910-installation--m720q-setup)
+11. [LinuxCNC 2.9 (`pncconf`) & QtPlasmaC Configuration](#11-linuxcnc-29-pncconf--qtplasmac-configuration)
+
+**Part III — Appendices**
+
+- [Appendix A: Wireless Gamepad / Xbox-Style Controller Jogging](#appendix-a-wireless-gamepad--xbox-style-controller-jogging)
+- [Appendix B: Future Rotary Pipe Cutter (A-Axis)](#appendix-b-future-rotary-pipe-cutter-a-axis)
+- [Appendix C: Optional Upgrade — ClearPath HLFB Measured Torque (PWM) in LinuxCNC](#appendix-c-optional-upgrade--clearpath-hlfb-measured-torque-pwm-in-linuxcnc)
+- [Appendix D: Optional Pressurized Sub-Tank Water-Table Level Control](#appendix-d-optional-pressurized-sub-tank-water-table-level-control)
+- [Appendix E: Commissioning & First-Cut Sign-Off Checklist](#appendix-e-commissioning--first-cut-sign-off-checklist)
+- [Appendix F: Full-Page Physical Wiring Diagrams (Sheets 1–3)](#appendix-f-full-page-physical-wiring-diagrams-sheets-13)
+
+:::
+
+### Revision History
+
+| Version | Date | Summary of Changes |
+|---|---|---|
+| **v1.0** | 2026-12-26 | Initial dual metric/imperial setup, calibration & operator manual for 4'×4' table + Mesa 7I76E + THCAD-10 + ClearPath-SD + Powermax 45XP, with 3-page landscape physical wiring diagrams (Appendix D). |
+| **v1.1** | 2026-12-26 | Updated OS target to Debian 13 (Trixie) PREEMPT-RT + LinuxCNC 2.9.10; split ClearPath Enable across `TB6-18`/`19`/`20` (`Z → X → Y1+Y2`) with `K_ESTOP` gating and `custom.hal` sequence; added shielded Cat7 telco-pair wiring map. |
+| **v1.2** | 2026-12-26 | Added angled 5 V alignment laser calibration at `75 mm` (`3.0 in`) probe height with 1-click `LASER HEIGHT` button, pre-cut amp/water reminders (`[DRAIN WATER!]` + LightBurn `M0`), and Hypertherm 45XP consumable wear limits + `STATISTICS` tab workflow. |
+| **v1.3** | 2026-12-26 | Added Appendix B: optional air-pressurized sub-tank water-table level control (`OUT4`/`OUT5` solenoids + `IN9` side sight-glass max float switch). |
+| **v1.4** | 2026-12-26 | Added `AUTO DRAIN` automated job-finish water drop (`custom.hal` + LightBurn `M64`/`M65`) and Powermax 45XP submerged-cutting safety notes to Appendix B. |
+| **v1.5** | 2026-12-26 | Added Section 8: Illustrated QtPlasmaC Touchscreen Interface & Operator Walkthrough (7 official screenshots), clarified 4'×4' + 45XP scope vs. separate 5'×10' build, and applied print-friendly `torban.ca` white-background styling. |
+| **v1.6** | 2026-12-26 | Replaced Section 8 screenshots with Torban's dot-matrix phosphor-green VM screens (4-flange array, paired User Buttons, Powermax 45XP material table); documented the 14-button paired layout in `<machine>.prefs` `[BUTTONS]` incl. `MM INCH`, `PARK` and unit-safe `G53` moves, hidden `OHMIC PROBE` toggle, and `setup-pack/install-pack.sh`; clarified the `LASER` button and out-of-boundary rule; made the **vertical** 5 V laser + `[LASER_OFFSET]` (`X 0.0`, `Y +50.0 mm` example) the primary alignment setup; added Debian 13 apt cleanup + XFCE dock tip, ClearPath per-axis `HOME` button note, and optional overhead PoE bed camera; added a single copy-paste block that removes the XFCE screensaver, screen lock, display sleep and system suspend, and enables LightDM auto-login. |
+| **v1.7** | 2026-12-26 | Expanded every spare Mesa 7I76E screw (`TB2`, `TB3`, `TB4`, `TB5`, `TB6`) into its own full write-in row with light gray `Spare` labels and the pin's electrical rating from the Mesa 7I76E manual; marked the optional water-table pins (`TB6-10`/`IN9`, `TB6-11`/`IN10`, `TB6-21`/`OUT4`, `TB6-22`/`OUT5`); added Appendix D sheet cross-references beside each pinout table and cross-checked every pin against the wiring diagrams; rotated the three Appendix D wiring diagrams onto US Letter portrait pages (sideways, top toward the left binding edge) so the whole manual prints on one page size. |
+| **v1.8** | 2026-12-26 | Replaced the five Section 8 tab screenshots (`MAIN`, `CONVERSATIONAL`, `PARAMETERS`, `SETTINGS`, `STATISTICS`) with Torban's new full-screen captures, with the floating `QtPlasmaC Sim` chip removed; documented the 17-button paired User Button layout — **`FULL SCREEN`** / **`EXIT`** on the top row, **`ARC MANUAL`** beside **`PARK`**, and **`QT MANUAL`** on its own bottom row; noted that `setup-pack/install-pack.sh` also installs the 4-second ArcRunner boot splash, the ArcRunner window/desktop icon, the `ArcRunner` window title, full-screen startup, and the `window_ctl.py` and `open_manual.py` helpers. |
+| **v1.9** | 2026-12-26 | Added Appendix E: Wireless Gamepad / Xbox-Style Controller Jogging — 2.4 GHz dongle vs. Bluetooth, safety-first dead-man button map (`LB` slow / `RB` fast, left stick X/Y, right stick Z, `LB + X` / `LB + Y` / `LB + Start` laser-offset zero, `LB + A` torch on `(0, 0)`, `LB + B` laser on `(0, 0)`, `Back` pause, no Cycle Start), modal **Torch Mode** (`LB + A`) / **Laser Mode** (`LB + B`) zeroing remembered by a HAL `flipflop`, safe-Z lift (`G53 G0 Z-10 mm`) before each shuttle move, five small `.ngc` subroutines, laser-offset sign explanation with the Sharpie `+` trust test, and explained `udev`, `.ini` `[HALUI]` `MDI_COMMAND` 00–04, and `custom_postgui.hal` setup; noted that `torban_ca.qss` sets a `44px` minimum height on the bottom navigation tabs (`QTabBar::tab`) for easier touchscreen tapping, and that QtPlasmaC's directional jog arrows are fixed-size image assets (hence a handheld controller or wired MPG for frequent jogging). Appendix E is printed before Appendix D so the three wiring diagrams stay the last pages. |
+| **v1.10** | 2026-12-27 | Added Appendix F: Future Rotary Pipe Cutter (A-Axis) — overhang-mounted removable chuck (6"+ pipe), reserved `STEPGEN4` (`TB3-2`–`TB3-5`), `OUT6` (`TB6-23`), and `IN11` (`TB6-12`), optional cabinet bulkhead pre-wiring with the shielded Cat7 telco-pair colors, the two-desktop-icon `ArcRunner` / `ArcRunner Rotary` launcher workflow with explained `[KINS]`, `[TRAJ]`, `[AXIS_A]`, `[JOINT_4]` and `.desktop` snippets, and the LightBurn Rotary workflow; marked those Section 2 `TB3`/`TB6` rows as Optional / Reserved (still unused spares, so the Appendix D diagrams stay accurate). Appendix F is printed before Appendix D so the wiring diagrams stay the last pages. New pagination: every numbered section and every appendix now starts at the top of a new page, and subsection headings are kept with the text that follows them. |
+| **v2.0** | 2026-12-27 | Major Operator-First restructure (Daily Operation, Interface Walkthrough, Cut Charts & Troubleshooting moved to Part I; Wiring, ClearPath, OS/LinuxCNC Install & Commissioning in Part II; Appendices cleanly lettered A→F with Physical Wiring Diagrams last as Appendix F; every major section starts on a fresh page). Section and appendix numbers in the earlier rows of this table are the numbers used at the time of that revision. |
+
+---
+
+## Part I — Daily Operator's Guide
+
+
+## 1. Safety, Shop Environment & Water Table Rules
+
+> **WARNING — EXPLOSION HAZARD: CUTTING ALUMINUM ON A WATER TABLE**
+> Per Hypertherm Powermax 45XP Operator Manual (809240): **Do not cut aluminum alloys underwater or on a water table unless you can prevent the accumulation of hydrogen gas.** Molten aluminum dross reacts with water to liberate hydrogen gas, which can become trapped beneath a plate and detonate during plasma cutting. **Never cut aluminum-lithium alloys in the presence of water.** Before cutting aluminum, drain the water level below the slats (or use a dry tray) and ensure active shop ventilation.
+
+> **WARNING — HIGH VOLTAGE & GALVANIC ISOLATION**
+> The Powermax 45XP internal voltage divider PCB is a **non-isolated resistive divider** of raw plasma arc voltage (up to 16 V divided, up to 300+ V raw open-circuit). The Mesa THCAD-10 provides **2500 V RMS galvanic isolation** between its analog input (`P2`) and logic output (`P1`).
+> - **Never** touch the THCAD-10 while system power is applied.
+> - **Never** connect CPC Pin 13 (Chassis GND) to the THCAD `P2` shield or logic ground—doing so creates a ground loop and defeats isolation.
+> - Keep **5 V Logic GND** (`P3`), **24 V Field 0 V** (`TB1`), and **75 V ClearPath Motor 0 V** strictly separate.
+
+### Shop Enclosure & Safety Interlocks
+- **Toxic Fumes:** Cutting stainless steel releases hexavalent chromium and other toxic fumes. Keep the water level raised to the bottom of the slats for mild and stainless steel, and maintain adequate shop ventilation.
+- **M720q Enclosure Cooling:** Mount the ThinkCentre M720q inside a sealed or positive-pressure filtered electronics cabinet away from direct water-table splash, metal dust, and plasma slag. If vented, use a washable fine-mesh intake filter fan.
+- **Hardwired E-Stop (`K_ESTOP` — 24 V DC 3PDT master hardware E-stop relay):** The NC mushroom E-Stop breaks the coil of `K_ESTOP`. In hardware—independent of LinuxCNC—tripping E-Stop simultaneously breaks the **shared ClearPath `Enable−` (0 V) return for all 4 motors** (`Contact 1: 11→14`), cuts **Torch Start Relay `K1`** (`Contact 2: 21→24`), and drops `TB6-5` (`IN4`) to `0 V` (`Contact 3: 31→34`) so LinuxCNC immediately enters E-Stop state.
+- **Flyback Diodes:** Install a `1N4004` diode across **both** `K_ESTOP` and `K1` 24 V relay coils (cathode stripe toward `+24 V / A1`) to prevent inductive kickback from damaging Mesa 7I76E field outputs.
+
+---
+
+## 2. Daily Operation — Conversational Shapes, Laser Alignment & Plate Squaring
+
+### 2.1 Cutting Simple Shapes Without CAD (QtPlasmaC Conversational)
+For brackets, baseplates, flanges, gussets, and bolt patterns, you never need to open a computer—use QtPlasmaC's built-in **Conversational** tab right on the 21.5" touchscreen:
+1. Tap the **Conversational** tab and pick a shape: **Line, Circle, Rectangle, Polygon, Triangle, Slot, Gusset, Star, Bolt-Hole Circle, or Sector**.
+2. Choose **Exterior** (outside cut) or **Interior** (hole cut), enter dimensions (in `mm` or `in` matching your DRO mode), lead-in length (`3–5 mm` / `0.12–0.20 in`), and tap **Preview**.
+3. Tap **Add** to combine multiple features (e.g., a rectangle baseplate + 4 corner bolt holes) or use **Array** to nest copies across a sheet.
+4. Tap **Send** to load the generated G-code straight into the Main screen and cut.
+
+### 2.2 Vertical 5 V Crosshair Alignment Laser & `[LASER_OFFSET]` (Recommended)
+Your always-on 5 V crosshair laser (powered from the 5 V Logic PSU via a `0.5–1 A` inline fuse) is mounted **dead-vertical, parallel to the torch**, beside the torch head and tucked higher up inside a **short protective sleeve/tube**. Instead of aiming an angled beam to meet the torch at one height, QtPlasmaC's built-in **`[LASER_OFFSET]`** `X / Y` offset shifts the machine so the torch ends up exactly where the laser crosshair was.
+
+**Why vertical + `[LASER_OFFSET]` is the recommended setup:**
+- **Height-independent accuracy:** A vertical beam lands on the same `X/Y` spot on thin sheet and thick plate alike, so there is **no required calibration height** and no need to move Z to a fixed height before aiming.
+- **Less spatter on the lens:** Mounting the laser higher, inside a short sleeve, keeps pierce spatter and smoke away from the lens.
+
+**Example offset:** `X = 0.0 mm`, `Y = +50.0 mm` — the laser sits `50 mm` behind the torch, centered on X. Because the laser sits **behind** the torch, putting the **laser dot** on a point near the front edge (e.g., `(0, 0)`) would require the torch to move to `Y = -50`, outside the soft limits. That leaves a **`50 mm` margin along the front edge** where the laser dot cannot be placed on the sheet. If you press **`LASER`** there, LinuxCNC's soft limits catch it cleanly and show a boundary warning **without moving the motors**. In practice, keep the sheet (or the alignment point) at least `50 mm` in from that edge. *(The simulator setup pack ships a sample `X 25.0 / Y -25.0` so the `LASER` button appears; replace it with your calibrated values.)*
+
+**One-Pierce Offset Calibration (`SETTINGS → SET OFFSETS`):**
+1. Place flat scrap steel on the slats and jog so the **torch** is over a clear spot.
+2. Fire a brief **Torch Pulse** to pierce a tiny dot, then press **`X0Y0`** (work zero = torch center at the dot).
+3. Jog X/Y until the **laser crosshair** is centered on the pierced dot.
+4. Open **`SETTINGS → SET OFFSETS`** and capture/save the laser offset. QtPlasmaC stores the `X / Y` distance from the torch to the laser in `<machine>.prefs` under `[LASER_OFFSET]`. With the example mounting this reads about `X 0.0`, `Y +50.0` (mm).
+5. As soon as non-zero `[LASER_OFFSET]` values are saved, the **`LASER`** button appears in the `DRO` panel on `MAIN`.
+
+**Daily use:** Jog until the laser crosshair sits on your corner, edge, or mark → tap **`LASER`**. QtPlasmaC moves the torch by the stored offset so the torch is now over that point; then set `X0 Y0` or your alignment points. Z height does not matter.
+
+> **`LASER` says "out of boundary"?** The offset move would drive an axis past its soft limit — typically because the laser dot is within `50 mm` of the front edge when the offset is `Y = +50`. LinuxCNC refuses the move and shows the warning without moving the motors. Move the alignment point at least `50 mm` in from that edge (or slide the sheet in), and make sure the machine is homed.
+
+**`LASER HEIGHT` button:** With the vertical mount, `LASER HEIGHT` is **not required** for alignment. It simply moves Z to machine `Z 75 mm` and remains handy as a convenient Z-retract preset. It is only needed for alignment if you choose an **angled** laser mount, where the beam meets the torch line at one fixed height — in that case, always aim with Z at that same height (`75 mm` / `3.0 in`) above the plate, because an angled beam shifts sideways as Z changes.
+
+### 2.3 2-Point Plate Alignment (Auto-Rotate for Crooked Sheets)
+Never waste time squaring a heavy `4' × 4'` sheet by hand on the water table:
+1. Drop the sheet onto the slats at any comfortable angle.
+2. Jog the **5 V crosshair laser** onto the **front-left corner** (or along the front edge) of the plate and tap **Laser Touch Off** (sets `X0 Y0`), then tap **Start Point** in QtPlasmaC's **Align** tool.
+3. Jog along the sheet's front edge toward the right side (`500–1000 mm` / `20–40 in` away), place the laser crosshair right on the same edge, and tap **End Point** (or **Align X**).
+4. QtPlasmaC automatically applies a coordinate rotation (`G10 L2 P0 R<angle>`) so your entire G-code program runs parallel to the crooked plate edge! *(Remember to clear rotation via `G10 L2 P0 R0` when loading a new sheet.)*
+
+
+### 2.4 Optional Future Upgrade — High-Mounted Overhead Full-Bed PoE Camera
+- **Mounting:** Mount a PoE IP camera **high above the 4'×4' bed**, looking straight down, fitted with a **low-distortion 4–6 mm non-fisheye lens**. Height reduces parallax across the sheet, and keeps the camera clear of sparks, spatter, and steam.
+- **LightBurn overlay:** The camera feeds **LightBurn's camera overlay** over the LAN on your workstation, so parts can be placed visually on a photo of the actual sheet.
+- **Clear view with `PARK`:** Before snapping the bed photo, press **`PARK`** to move the gantry completely out of frame so it does not block the sheet.
+
+---
+
+## 3. LightBurn → QtPlasmaC Workflow & Tailscale File Sharing
+
+> **No SheetCAM Needed:** LightBurn natively exports clean G-code that QtPlasmaC runs directly, including lead-ins, kerf offset, and inner-first cut ordering.
+
+### 3.1 LightBurn Custom GCode Device Setup
+1. In LightBurn, open **Devices → Create Manually → Custom GCode**.
+2. **Work Area:** `1220 × 1220 mm` (`48.0 × 48.0 in`), **Origin:** Front-Left.
+3. Open **Device Settings → Custom GCode** tab:
+   - **Start GCode:**
+```gcode
+G21 G90 G40 G64 P0.05
+; Optional pre-cut confirmation pause (pops up reminder & waits for Resume):
+; (MSG, Verify Powermax 45XP Amps, Consumables & Water Level)
+; M0
+; Optional: uncomment next 2 lines to auto-select QtPlasmaC Material #0
+; M190 P0
+; M66 P3 L3 Q1
+```
+     *(Leave `M190` commented out if you prefer picking the material right from QtPlasmaC's dropdown before pressing Cycle Start.)*
+   - **Tool On (Plasma Start):** `M3 $0 S1`
+   - **Tool Off (Plasma Stop):** `M5 $0`
+   - **End GCode:** `M2`
+4. **Cut Settings for Pierce-Based Plasma Cutting:**
+   - **Lead-In:** Enable **Arc** or **Line** lead-in of **`3.0–5.0 mm` (`0.12–0.20 in`)** on all contours so pierce slag stays off the finished part edge.
+   - **Lead-Out:** `0–1.5 mm` (`0–0.06 in`) or off for thin sheet.
+   - **Cut Order:** Enable **Cut Inner Shapes First** (Optimization Settings) so holes cut while the part is still attached to the skeleton.
+   - **Kerf Compensation (DO NOT DOUBLE-COMPENSATE!):**
+     - **Recommended:** Set **Kerf Offset = `Half of Kerf Width`** (from Section 5) inside LightBurn's Cut Layer (e.g., for `1.5 mm` kerf, enter `0.75 mm` / `0.030 in`), and leave `G41/G42` off in QtPlasmaC.
+     - *Alternative:* Leave LightBurn Kerf at `0` and let QtPlasmaC apply kerf only if exporting with `G41/G42`. Never enable both!
+   - **Small Holes:** QtPlasmaC's built-in **Hole Sensing** automatically slows to `60%` feed rate and locks THC off on holes smaller than `32 mm` (`1.25 in`)—no special LightBurn rules required.
+5. Click **Save GCode** and save as `*.ngc` into the Tailscale/Samba drop folder.
+
+### 3.2 Tailscale + Samba Shared Drop Folder on the M720q
+Run these commands once on the Debian 13 M720q so you can drop `.ngc` files from any computer on your Tailnet straight into QtPlasmaC's `~/linuxcnc/nc_files` folder:
+
+```bash
+# 1. Install and connect Tailscale
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo tailscale up --hostname=plasma-table
+
+# 2. Install Samba and create a share for ~/linuxcnc/nc_files
+sudo apt update && sudo apt install -y samba
+mkdir -p ~/linuxcnc/nc_files
+
+sudo tee -a /etc/samba/smb.conf > /dev/null <<'EOF'
+
+[nc_files]
+   path = /home/torban/linuxcnc/nc_files
+   browseable = yes
+   writable = yes
+   valid users = torban
+   create mask = 0664
+   directory mask = 0775
+EOF
+
+# 3. Set Samba password and restart service
+sudo smbpasswd -a torban
+sudo systemctl restart smbd
+```
+*(Replace `torban` above with your actual Debian username if different.)*
+
+- **From Windows / Linux / macOS on Tailscale:** Map `\\plasma-table\nc_files` (Windows) or `smb://plasma-table/nc_files` (Linux/macOS), or use **SFTP** (`sftp://torban@plasma-table/home/torban/linuxcnc/nc_files`) with zero Samba config needed.
+- On the touchscreen, tap **File → Open** in QtPlasmaC and your dropped `.ngc` files appear immediately.
+
+---
+
+## 4. QtPlasmaC Touchscreen Interface & Operator Walkthrough
+
+QtPlasmaC is a **complete, turnkey plasma-cutting interface** shipped right inside LinuxCNC 2.9.10—you do not build the screen from scratch. During `pncconf` setup, select the **`16:9` widescreen layout** tailored for your **ASUS VT229H 21.5" 1080p capacitive touchscreen** *(built-in `4:3` and `9:16` portrait layouts are also available)*. The only UI elements you customize are live screen colors (`SETTINGS → GUI COLORS`), fonts (`qtplasmac_custom.qss`), and up to **20 custom User Button slots**. The screenshots in this section are **your own dot-matrix phosphor-green `torban.ca` theme** captured from the QtPlasmaC simulator, shown full-screen, with the 17-button paired layout installed by `setup-pack/install-pack.sh`.
+
+### 4.1 `MAIN` Tab — Daily Operating Screen
+
+![MAIN Tab — torban.ca Dot-Matrix Green Theme, Full-Screen Layout & 17 Paired User Buttons](qtplasmac-ui/v18/qtplasmac_main_v18.png)
+
+| Screen Zone | Controls & What You Use It For |
+|---|---|
+| **Top Status Bar** | **`E-STOP`** (`F1`), **`POWER`** (`F2` — triggers sequential `Z → X → Y1+Y2` ClearPath homing on first enable), **`HOME ALL`** (switches into World Mode at `G53 X0 Y0 Z0`), plus live status/fault banners. |
+| **`DRO` & Work Coordinates** | Live `X / Y / Z` position readout with **`HOME`** (left) and **`0`** work-zero (right) buttons per axis, **`X0Y0`**, and **`LASER`** touch-off. **`LASER`** appears only once non-zero **`[LASER_OFFSET]`** `X`/`Y` values are saved (Section 2.2). Keep the laser dot at least the offset amount (e.g., `50 mm` for `Y = +50`) in from the front edge before pressing **`LASER`** — otherwise the offset move would go outside the soft limits, and LinuxCNC shows an out-of-boundary warning without moving the motors. There is no stock mm/inch toggle here; use the **`MM INCH`** User Button. |
+| **`JOGGING` Panel** | Touch-friendly **`X± / Y± / Z±`** arrows, **Continuous vs. Step Increment** selector (`0.1 mm` / `1 mm` / `10 mm` or inch equivalents), and **Jog Speed** slider. |
+| **`PREVIEW` Window** | Live 2D/3D toolpath plot showing the loaded `.ngc` file, real-time torch crosshair position, and **Pan / Zoom / Top-View / Clear-Backplot** buttons. |
+| **`CONTROL` / Job Bar** | **`OPEN`** (loads `.ngc` from `~/linuxcnc/nc_files`), **`CYCLE START`**, **`PAUSE`**, **`STOP`**, **`RUN FROM LINE`**, **`SINGLE CUT`** (straight line cut for trimming plate), and **`FRAME` / Dry-Run** (traces the job bounding box with torch off to verify sheet fit). |
+| **`MATERIAL` Selector** | Dropdown of your Powermax 45XP Material library—selecting a material immediately loads its **Pierce Height, Pierce Delay, Cut Height, Cut Feed Rate, THC Target Volts, and Kerf Width**. |
+| **`ARC` / `THC` Live Panel** | Real-time **`ARC VOLTAGE`** readout from your Mesa THCAD-10, THC Enable/Auto-Volts switches, and live indicator LEDs (**`ARC OK`**, **`THC ACTIVE`**, **`THC UP / DOWN`**, **`FLOAT`**, **`OHMIC`**, **`VOID / CORNER LOCK`**). |
+| **`USER BUTTONS` Strip** | 17 custom buttons in a paired 2-column layout (see table below): **`FULL SCREEN`** / **`EXIT`**, **`PROBE TEST`** / **`LASER HEIGHT`**, **`SINGLE CUT`** / **`NORMAL CUT`**, **`TORCH PULSE`** / **`FRAMING`**, **`CHANGE CONS`** / **`GOTO HOME`**, **`WATER UP`** / **`WATER DOWN`**, **`AUTO DRAIN`** / **`MM INCH`**, **`PARK`** / **`ARC MANUAL`**, and **`QT MANUAL`** alone on the bottom row. The unused **`OHMIC PROBE`** checkbox is hidden by `qtplasmac_custom.qss`. |
+
+**Paired User Button Layout (installed by `setup-pack/install-pack.sh`):** QtPlasmaC 2.9.10 stores User Buttons in the machine preferences file **`<machine>.prefs`** (e.g., `qtplasmac-metric.prefs` in the simulator) under **`[BUTTONS]`**, as `n Name` / `n Code` pairs — **not** as `BUTTON_n_NAME` keys in the `.ini`. Close QtPlasmaC before editing the file by hand, because QtPlasmaC rewrites it on exit. A backslash in a name (`LASER\HEIGHT`) splits the label onto two lines.
+
+| Row | Left Button | Right Button |
+|---|---|---|
+| 1 | **`FULL SCREEN`** (slot 1) — `%./window_ctl.py fullscreen`: toggles between full-screen and a maximized window, so the `ArcRunner` title bar and desktop panel come back without clipping any buttons | **`EXIT`** (slot 2) — `%./window_ctl.py close`: asks QtPlasmaC to close, so its normal exit confirmation still appears before LinuxCNC shuts down |
+| 2 | **`PROBE TEST`** (slot 3) — `probe-test 10` | **`LASER HEIGHT`** (slot 4) — `G90 G53 G0 Z[75*u]` (Z to machine `75 mm`) |
+| 3 | **`SINGLE CUT`** (slot 5) — `single-cut` | **`NORMAL CUT`** (slot 6) — `cut-type` |
+| 4 | **`TORCH PULSE`** (slot 7) — `torch-pulse 0.5` | **`FRAMING`** (slot 8) — `framing` |
+| 5 | **`CHANGE CONS`** (slot 9) — `change-consumables` | **`GOTO HOME`** (slot 10) — `G53` rapid to the joint home position |
+| 6 | **`WATER UP`** (slot 11) — `toggle-halpin qtplasmac.ext_out_0` | **`WATER DOWN`** (slot 12) — `toggle-halpin qtplasmac.ext_out_1` |
+| 7 | **`AUTO DRAIN`** (slot 13) — `toggle-halpin qtplasmac.ext_out_2` | **`MM INCH`** (slot 14) — `%./dro_units.py` (toggles `G21`/`G20`) |
+| 8 | **`PARK`** (slot 15) — `G53` Z up, then X0 + Y near the back of the table | **`ARC MANUAL`** (slot 16) — `%./open_manual.py`: opens this manual (`ArcRunner_Manual.pdf`) in an on-top viewer inside QtPlasmaC, offline |
+| 9 | **`QT MANUAL`** (slot 17) — `user-manual`: opens the stock LinuxCNC QtPlasmaC documentation | *(empty)* |
+
+*(`u` = `[[#<_metric>*24.4+1]/25.4]` — a unit-safe multiplier that equals `1.0` in `G21` mm mode and `1/25.4` in `G20` inch mode, so `PARK`, `GOTO HOME`, and `LASER HEIGHT` land in the same physical spot in either mode. `PARK` coordinates are computed 5 mm inside the `[AXIS_Z]` / `[AXIS_Y]` `MAX_LIMIT` values. The unused stock `OHMIC TEST` button is dropped so `WATER UP` and `WATER DOWN` sit side by side.)*
+
+**Installing the theme, materials & buttons:** Copy `setup-pack` into the LightBurn share, close QtPlasmaC, then run `bash ~/linuxcnc/nc_files/LightBurn/setup-pack/install-pack.sh`. It backs up the existing material file, `.prefs`, INI files, `qtplasmac_custom.qss`, and `dro_units.py` (suffix `.bak-<timestamp>`), then installs the IBM Plex Sans / IBM Plex Mono / Oxanium fonts, the 49-entry Powermax 45XP metric material table, the `torban.ca` colors, the button layout above, and hides the unused **`OHMIC PROBE`** checkbox (`#label_67` / `#ohmic_probe_enable` in `qtplasmac_custom.qss`) since this table probes with the mechanical float switch. It also installs the 4-second ArcRunner ASCII boot splash (`arcrunner-splash.png`, listing contributors Torban Peterson, Cameron Eccleston, Jim Eccleston, and Shawn Christie; `[DISPLAY]` `INTRO_GRAPHIC` / `INTRO_TIME = 4`), the ArcRunner window and desktop icon (`arcrunner-icon.png`), the window title `[DISPLAY] TITLE = ArcRunner`, and full-screen startup (`DISPLAY = qtvcp -f ...`), plus the two helper scripts the new buttons run: `window_ctl.py` (**`FULL SCREEN`** / **`EXIT`**) and `open_manual.py` (**`ARC MANUAL`**), along with `ArcRunner_Manual.pdf` itself. To leave full-screen from the touchscreen, tap **`FULL SCREEN`**; with a keyboard, `Alt+F11` does the same. **Touchscreen tabs & jog arrows:** `torban_ca.qss` sets a `44px` minimum height on the bottom navigation tabs (`QTabBar::tab` — `MAIN`, `CONVERSATIONAL`, `PARAMETERS`, `SETTINGS`, `STATISTICS`) for easier touchscreen tapping. QtPlasmaC's directional `X± / Y± / Z±` jog arrows are fixed-size image assets, so the stylesheet cannot enlarge them; a handheld controller or wired MPG pendant is a practical alternative for frequent jogging (Appendix A).
+
+
+---
+
+### 4.2 How QtPlasmaC Controls Torch Height (IHS Touch-Off & Cut Cycle)
+
+![QtPlasmaC Torch Heights Diagram](qtplasmac-ui/qtplasmac_heights_diagram.png)
+
+Every time a LightBurn or Conversational G-code file executes **`M3 $0 S1`**, QtPlasmaC automatically runs the full **Initial Height Sensing (IHS)** and **Torch Height Control (THC)** sequence using your mechanical Z float switch (`IN1`) and THCAD-10:
+1. **`Z Max` → `Probe Height`:** Torch rapids down from `Z Max` (or `Safe Height`) to `Probe Height` above the slats, then slows to `Probe Speed` until the **Z Float Switch (`IN1`)** trips.
+2. **Float Travel Offset → `Pierce Height`:** QtPlasmaC automatically subtracts your calibrated **Float Switch Travel** to find exact plate top (`Z = 0`), lifts to **`Pierce Height`** (`3.8 mm` / `0.15 in` standard, `4.6 mm` / `0.18 in` for `12 mm` / `1/2 in` stainless), and fires `K1` (`OUT0`).
+3. **`Arc OK` & `Pierce Delay`:** Once Powermax 45XP closes **`Arc OK` (`IN0`)**, QtPlasmaC waits for the material's **`Pierce Delay`** so the arc blows cleanly through the plate.
+4. **`Cut Height` & Active THC:** Torch plunges to **`Cut Height`** (`1.5 mm` / `0.06 in` standard), begins X/Y motion, and engages **THCAD-10 THC** (automatically locking THC off in corners via **VAD** and inside small holes via **Hole Sensing**).
+5. **`M5 $0` → `Safe Height`:** At the end of the cut, QtPlasmaC shuts off `K1` and retracts to **`Safe Height`** (e.g., `25 mm` / `1.0 in`) before rapid-moving to the next pierce.
+
+---
+
+### 4.3 `CONVERSATIONAL` Tab — On-Screen Shape Generator
+
+![CONVERSATIONAL Tab — Line Shape (Point → Point) in the torban.ca Dot-Matrix Green Theme](qtplasmac-ui/v18/qtplasmac_conversational_v18.png)
+
+Use the **`CONVERSATIONAL`** tab to knock out simple shop parts right at the 21.5" touchscreen without opening LightBurn:
+- **Built-In Shapes:** Line, Circle, Triangle, Rectangle, Polygon, Bolt-Circle, Slot, Star, Gusset, and Sector.
+- **Workflow:** Tap a shape icon → choose **Exterior** (outside cut) or **Interior** (hole) → enter dimensions (`mm` or `in`) and lead-in length (`3–5 mm` / `0.12–0.20 in`) → tap **`PREVIEW`** → tap **`ADD`** to stack multiple features (or **`ARRAY`** to nest copies) → tap **`SEND`** to load straight onto the `MAIN` screen.
+- **Origin matters:** Each shape has an **Origin** choice — **`BOTTOM LEFT`** (default) or **`CENTER`**. If you want shapes to share a center (e.g., a flange bore, bolt circle, and outer ring all at `X = 100, Y = 100`), select **`CENTER`** on every shape; with **`BOTTOM LEFT`**, the typed `X/Y` is the corner of each shape's bounding box, so different-sized shapes end up with different centers.
+- **Undo:** **`UNDO`** removes the last shape added and **`NEW`** clears everything. Added shapes cannot be edited in place — undo and re-add them.
+- **Array:** The **Array** panel can repeat a shape in a grid, for example **2 Columns × 2 Rows** at **`115 mm`** offsets — four `100 mm` flanges with a `15 mm` web. The built-in Array makes straight rectangular grids only; for tighter staggered (hex) nesting of round parts, use LightBurn's **Grid Array → Shift Half** before exporting.
+
+---
+
+### 4.4 `PARAMETERS` Tab — Materials, Probing (IHS), THC & Safety
+
+![PARAMETERS Tab — Powermax 45XP Material Table (00008: 45A-STD, 6.4 mm / 1/4 in Mild Steel)](qtplasmac-ui/v18/qtplasmac_parameters_v18.png)
+
+- **Cut Parameters & Material Library:** Create, edit, and save every Powermax 45XP material entry (Section 5) — Pierce Height, Pierce Delay, Puddle Jump, Cut Height, Cut Speed, Cut Volts, Kerf Width, and Cut Amps display.
+- **Probing (IHS):** Set **Float Switch Travel**, **Probe Speed**, **Probe Height**, and **Safe Height**.
+- **THC Tuning:** Configure **THC Speed / P-Gain**, **Voltage Tolerance**, **VAD (Velocity Anti-Dive)** threshold (`85–90%`), **Void Sense**, and **Auto Volts** (samples real post-pierce voltage automatically).
+
+---
+
+### 4.5 `SETTINGS` Tab — Live Color Theming, User Buttons & Laser Offsets
+
+![SETTINGS Tab — torban.ca GUI Colors, 17 Paired User Button Entries & SET OFFSETS](qtplasmac-ui/v18/qtplasmac_settings_v18.png)
+
+- **Live `GUI COLORS` Customization:** Tap any color swatch under **`GUI COLORS`** (Foreground/Text, Highlight, LEDs, Background, Background Alt, Frames, E-Stop, Disabled, Preview Background) to re-theme the touchscreen live—no code editing required. *(Advanced button/font tweaks can also be made via Qt `.qss` stylesheets.)*
+- **User Buttons & Peripherals:** The **`USER BUTTON ENTRIES`** list shows all 20 slots with their Name and Code (slots 1–17 hold the paired layout in Section 4.1). You can rename or edit buttons here; they are saved to `<machine>.prefs` `[BUTTONS]`.
+- **`SET OFFSETS`** (bottom right): Opens the laser/camera offset dialog where the calibrated **`[LASER_OFFSET]`** `X / Y` values are entered or captured (Section 2.2).
+
+---
+
+### 4.6 `STATISTICS` Tab & Mid-Cut `CUT RECOVERY`
+
+![STATISTICS Tab — Job & Total Counters and Machine Log (Dot-Matrix Green Theme)](qtplasmac-ui/v18/qtplasmac_statistics_v18.png)
+
+- **`STATISTICS` Tab:** Tracks **Pierce Count**, **Cut Length**, **Torch-On Time**, **Probe Time**, and **Program Run Time** for both the current job and a persistent running total (stored in `qtplasmac.prefs`), with individual **`RESET`** buttons and **`Change Consumables`** park/resume support (see Section 6.2).
+
+:::cut-recovery-card
+![QtPlasmaC Cut Recovery Dialog](qtplasmac-ui/qtplasmac_cut_recovery.png)
+
+**Recovering from a Mid-Cut Lost Arc (`CUT RECOVERY`):**
+If a slag bridge, worn nozzle, or sudden arc loss interrupts a cut mid-path, you do **not** have to scrap the sheet or restart from line 1:
+1. QtPlasmaC automatically pauses motion (or tap **`PAUSE`** manually if you spot a bad cut).
+2. Tap **`CUT RECOVERY`** to open the compact recovery pad shown at left.
+3. Use the **`REV` / `FWD`** buttons to jog the torch **backward along the exact programmed kerf path** to just before where the arc dropped (and use the directional arrows if you need a tiny kerf offset nudge).
+4. *(Optional)* Tap **`CHANGE CONSUMABLES`** if the nozzle/electrode is blown—the torch parks at a corner, lets you swap parts, and returns automatically.
+5. Tap **`RESUME`**—QtPlasmaC re-probes, re-pierces cleanly in the existing kerf, and finishes the rest of the part!
+:::
+
+---
+
+## 5. Hypertherm Powermax 45XP Mechanized Cut Charts (Metric + Imperial)
+
+All values below are extracted verbatim from the official **Hypertherm Powermax 45XP Operator Manual (809240, Section 10)**. Both **Metric** and **Imperial** units are shown side by side for quick reference.
+
+### 5.1 Reliable Mechanized Pierce Limits (45 A Air Shielded)
+
+| Material | Max Reliable Mechanized Pierce | Edge-Start Required Above | Notes |
+|---|---|---|---|
+| **Mild Steel** | **`12 mm` (`1/2 in`)** | `16 mm` (`5/8 in`) & thicker | Pierce height `3.8 mm` (`0.15 in`, 250%), delay `1.0 s` at `12 mm` (`1/2 in`) |
+| **Stainless Steel** | **`12 mm` (`1/2 in`)** | `16 mm` (`5/8 in`) & thicker | At `12 mm` (`1/2 in`), raise pierce height to **`4.6 mm` (`0.18 in`, 300%)** & delay **`1.2 s`** |
+| **Aluminum** ⚠ | **`10 mm` (`3/8 in`)** | `12 mm` (`1/2 in`) & thicker | **Drain water table below slats** before cutting aluminum (hydrogen hazard!) |
+| **FineCut (Mild & SS)** | **`4 mm` (`10 GA`)** | Switch to 45 A Shielded above `4 mm` | Narrow kerf (`0.6–1.5 mm` / `0.017–0.055 in`), 40–45 A |
+
+> **Recommended QtPlasmaC Material Naming Convention (Manual 45XP Amp & Water Reminder):**
+> Because the Powermax 45XP front-panel amperage knob is set manually (no serial control), put the exact **amp setting, consumable type, thickness (metric + imperial), and water warning** right in each QtPlasmaC Material name so it stares you in the face before every cut:
+> - `45A-STD | 6mm (1/4") Mild Steel`
+> - `40A-FINECUT | 1.5mm (16GA) Mild Steel`
+> - `45A-STD | 6mm (1/4") Aluminum [DRAIN WATER!]`
+
+---
+
+### 5.2 Mild Steel — 45 A Air — Shielded Mechanized
+**Consumables:** Shield `220817` • Retaining Cap `220854` (`220953` ohmic) • Nozzle `220941` • Electrode `220842` • Swirl Ring `220857`
+**Air Flow:** Hot (cutflow) `151 slpm` (`320 scfh`) • Cold (postflow) `184 slpm` (`390 scfh`)
+**Cut Height:** `1.5 mm` (`0.06 in`) • **Pierce Height:** `3.8 mm` (`0.15 in` / `250%`)
+
+#### Official Metric Stock Sizes (with Imperial Equivalents)
+
+| Thickness (mm / in) | Pierce Delay | Best Quality Speed (mm/min / IPM) | Best Qual. Volts | Production Speed (mm/min / IPM) | Prod. Volts | Kerf Width (mm / in) |
+|---|---|---|---|---|---|---|
+| `2 mm` (`0.079 in`) | `0.2 s` | `5560 mm/min` (`219 IPM`) | `128 V` | `7910 mm/min` (`311 IPM`) | `125 V` | `1.4 mm` (`0.055 in`) |
+| `3 mm` (`0.118 in`) | `0.2 s` | `3960 mm/min` (`156 IPM`) | `128 V` | `5590 mm/min` (`220 IPM`) | `128 V` | `1.4 mm` (`0.055 in`) |
+| `4 mm` (`0.157 in`) | `0.4 s` | `2800 mm/min` (`110 IPM`) | `128 V` | `3960 mm/min` (`156 IPM`) | `128 V` | `1.5 mm` (`0.059 in`) |
+| `6 mm` (`0.236 in`) | `0.6 s` | `1430 mm/min` (`56 IPM`) | `130 V` | `2110 mm/min` (`83 IPM`) | `127 V` | `1.5 mm` (`0.059 in`) |
+| `8 mm` (`0.315 in`) | `0.6 s` | `1020 mm/min` (`40 IPM`) | `133 V` | `1385 mm/min` (`55 IPM`) | `130 V` | `1.7 mm` (`0.067 in`) |
+| `10 mm` (`0.394 in`) | `0.8 s` | `780 mm/min` (`31 IPM`) | `136 V` | `920 mm/min` (`36 IPM`) | `134 V` | `1.8 mm` (`0.071 in`) |
+| **`12 mm` (`0.472 in`)** ★ | `1.0 s` | `540 mm/min` (`21 IPM`) | `140 V` | `690 mm/min` (`27 IPM`) | `138 V` | `1.9 mm` (`0.075 in`) |
+| *`16 mm` (`0.630 in`)* | *Edge Start* | `310 mm/min` (`12 IPM`) | `146 V` | `400 mm/min` (`16 IPM`) | `141 V` | `2.1 mm` (`0.083 in`) |
+
+#### Official North American Gauge / Fractional Inch Sizes (with Metric Equivalents)
+
+| Thickness (in / mm) | Pierce Delay | Best Quality Speed (IPM / mm/min) | Best Qual. Volts | Production Speed (IPM / mm/min) | Prod. Volts | Kerf Width (in / mm) |
+|---|---|---|---|---|---|---|
+| `16 GA` (`1.5 mm`) | `0.1 s` | `249 IPM` (`6325 mm/min`) | `128 V` | `320 IPM` (`8128 mm/min`) | `125 V` | `0.053 in` (`1.35 mm`) |
+| `14 GA` (`1.9 mm`) | `0.2 s` | `225 IPM` (`5715 mm/min`) | `128 V` | `320 IPM` (`8128 mm/min`) | `125 V` | `0.054 in` (`1.37 mm`) |
+| `10 GA` (`3.4 mm`) | `0.4 s` | `129 IPM` (`3277 mm/min`) | `128 V` | `181 IPM` (`4597 mm/min`) | `128 V` | `0.057 in` (`1.45 mm`) |
+| `3/16 in` (`4.8 mm`) | `0.5 s` | `85 IPM` (`2159 mm/min`) | `129 V` | `122 IPM` (`3099 mm/min`) | `127 V` | `0.059 in` (`1.50 mm`) |
+| `1/4 in` (`6.4 mm`) | `0.6 s` | `48 IPM` (`1219 mm/min`) | `130 V` | `72 IPM` (`1829 mm/min`) | `127 V` | `0.061 in` (`1.55 mm`) |
+| `3/8 in` (`9.5 mm`) | `0.8 s` | `33 IPM` (`838 mm/min`) | `136 V` | `38 IPM` (`965 mm/min`) | `133 V` | `0.069 in` (`1.75 mm`) |
+| **`1/2 in` (`12.7 mm`)** ★ | `1.0 s` | `18 IPM` (`457 mm/min`) | `141 V` | `24 IPM` (`610 mm/min`) | `139 V` | `0.077 in` (`1.96 mm`) |
+| *`5/8 in` (`15.9 mm`)* | *Edge Start* | `13 IPM` (`330 mm/min`) | `146 V` | `16 IPM` (`406 mm/min`) | `141 V` | `0.082 in` (`2.08 mm`) |
+
+*(★ = Maximum reliable mechanized pierce thickness.)*
+
+---
+
+### 5.3 Stainless Steel — 45 A Air — Shielded Mechanized
+**Consumables & Air Flow:** Same 45 A Shielded stack as Mild Steel.
+**Cut Height:** `1.5 mm` (`0.06 in`) • **Pierce Height:** `3.8 mm` (`0.15 in` / `250%`), **EXCEPT `12 mm` (`1/2 in`): `4.6 mm` (`0.18 in` / `300%`)**.
+
+#### Official Metric Stock Sizes (with Imperial Equivalents)
+
+| Thickness (mm / in) | Pierce Height | Pierce Delay | Best Quality Speed (mm/min / IPM) | Best Qual. Volts | Production Speed (mm/min / IPM) | Prod. Volts | Kerf Width (mm / in) |
+|---|---|---|---|---|---|---|---|
+| `2 mm` (`0.079 in`) | `3.8 mm` (`0.15"`) | `0.1 s` | `5620 mm/min` (`221 IPM`) | `126 V` | `7830 mm/min` (`308 IPM`) | `129 V` | `0.6 mm` (`0.024 in`) |
+| `3 mm` (`0.118 in`) | `3.8 mm` (`0.15"`) | `0.2 s` | `3285 mm/min` (`129 IPM`) | `129 V` | `4725 mm/min` (`186 IPM`) | `128 V` | `0.9 mm` (`0.035 in`) |
+| `4 mm` (`0.157 in`) | `3.8 mm` (`0.15"`) | `0.4 s` | `1995 mm/min` (`79 IPM`) | `130 V` | `2960 mm/min` (`117 IPM`) | `129 V` | `1.1 mm` (`0.043 in`) |
+| `6 mm` (`0.236 in`) | `3.8 mm` (`0.15"`) | `0.6 s` | `1145 mm/min` (`45 IPM`) | `131 V` | `1695 mm/min` (`67 IPM`) | `131 V` | `1.2 mm` (`0.047 in`) |
+| `8 mm` (`0.315 in`) | `3.8 mm` (`0.15"`) | `0.6 s` | `830 mm/min` (`33 IPM`) | `134 V` | `1100 mm/min` (`43 IPM`) | `134 V` | `1.4 mm` (`0.055 in`) |
+| `10 mm` (`0.394 in`) | `3.8 mm` (`0.15"`) | `0.8 s` | `605 mm/min` (`24 IPM`) | `137 V` | `870 mm/min` (`34 IPM`) | `137 V` | `1.6 mm` (`0.063 in`) |
+| **`12 mm` (`0.472 in`)** ★ | **`4.6 mm` (`0.18"`)** | **`1.2 s`** | `380 mm/min` (`15 IPM`) | `141 V` | `540 mm/min` (`21 IPM`) | `139 V` | `1.8 mm` (`0.071 in`) |
+| *`16 mm` (`0.630 in`)* | *Edge Start* | *Edge Start* | `240 mm/min` (`9.4 IPM`) | `145 V` | `320 mm/min` (`13 IPM`) | `142 V` | `2.4 mm` (`0.094 in`) |
+
+#### Official North American Gauge / Fractional Inch Sizes (with Metric Equivalents)
+
+| Thickness (in / mm) | Pierce Height | Pierce Delay | Best Quality Speed (IPM / mm/min) | Best Qual. Volts | Production Speed (IPM / mm/min) | Prod. Volts | Kerf Width (in / mm) |
+|---|---|---|---|---|---|---|---|
+| `16 GA` (`1.5 mm`) | `0.15"` (`3.8 mm`) | `0.1 s` | `237 IPM` (`6020 mm/min`) | `125 V` | `320 IPM` (`8128 mm/min`) | `128 V` | `0.017 in` (`0.43 mm`) |
+| `14 GA` (`1.9 mm`) | `0.15"` (`3.8 mm`) | `0.2 s` | `230 IPM` (`5842 mm/min`) | `126 V` | `320 IPM` (`8128 mm/min`) | `129 V` | `0.022 in` (`0.56 mm`) |
+| `10 GA` (`3.4 mm`) | `0.15"` (`3.8 mm`) | `0.4 s` | `90 IPM` (`2286 mm/min`) | `130 V` | `134 IPM` (`3404 mm/min`) | `128 V` | `0.041 in` (`1.04 mm`) |
+| `3/16 in` (`4.8 mm`) | `0.15"` (`3.8 mm`) | `0.5 s` | `63 IPM` (`1600 mm/min`) | `131 V` | `93 IPM` (`2362 mm/min`) | `130 V` | `0.044 in` (`1.12 mm`) |
+| `1/4 in` (`6.4 mm`) | `0.15"` (`3.8 mm`) | `0.6 s` | `40 IPM` (`1016 mm/min`) | `131 V` | `59 IPM` (`1499 mm/min`) | `131 V` | `0.047 in` (`1.19 mm`) |
+| `3/8 in` (`9.5 mm`) | `0.15"` (`3.8 mm`) | `0.8 s` | `26 IPM` (`660 mm/min`) | `137 V` | `29 IPM` (`737 mm/min`) | `136 V` | `0.061 in` (`1.55 mm`) |
+| **`1/2 in` (`12.7 mm`)** ★ | **`0.18"` (`4.6 mm`)** | **`1.2 s`** | `12 IPM` (`305 mm/min`) | `142 V` | `19 IPM` (`483 mm/min`) | `140 V` | `0.075 in` (`1.91 mm`) |
+| *`5/8 in` (`15.9 mm`)* | *Edge Start* | *Edge Start* | `10 IPM` (`254 mm/min`) | `145 V` | `13 IPM` (`330 mm/min`) | `142 V` | `0.096 in` (`2.44 mm`) |
+
+---
+
+### 5.4 Aluminum — 45 A Air — Shielded Mechanized
+> **REMINDER:** Drain water table below slats and ventilate before cutting aluminum (hydrogen explosion hazard).
+
+**Consumables & Air Flow:** Same 45 A Shielded stack. **Cut Height:** `1.5 mm` (`0.06 in`) • **Pierce Height:** `3.8 mm` (`0.15 in` / `250%`). **Max Mechanized Pierce: `10 mm` (`3/8 in`).**
+
+#### Official Metric Stock Sizes (with Imperial Equivalents)
+
+| Thickness (mm / in) | Pierce Delay | Best Quality Speed (mm/min / IPM) | Best Qual. Volts | Production Speed (mm/min / IPM) | Prod. Volts | Kerf Width (mm / in) |
+|---|---|---|---|---|---|---|
+| `2 mm` (`0.079 in`) | `0.1 s` | `7890 mm/min` (`311 IPM`) | `121 V` | `9585 mm/min` (`377 IPM`) | `134 V` | `1.3 mm` (`0.051 in`) |
+| `3 mm` (`0.118 in`) | `0.2 s` | `4850 mm/min` (`191 IPM`) | `130 V` | `7120 mm/min` (`280 IPM`) | `129 V` | `1.5 mm` (`0.059 in`) |
+| `4 mm` (`0.157 in`) | `0.4 s` | `3670 mm/min` (`144 IPM`) | `133 V` | `5650 mm/min` (`222 IPM`) | `129 V` | `1.5 mm` (`0.059 in`) |
+| `6 mm` (`0.236 in`) | `0.5 s` | `2060 mm/min` (`81 IPM`) | `139 V` | `3095 mm/min` (`122 IPM`) | `132 V` | `1.6 mm` (`0.063 in`) |
+| `8 mm` (`0.315 in`) | `0.6 s` | `1330 mm/min` (`52 IPM`) | `139 V` | `1830 mm/min` (`72 IPM`) | `136 V` | `1.7 mm` (`0.067 in`) |
+| **`10 mm` (`0.394 in`)** ★ | `0.7 s` | `860 mm/min` (`34 IPM`) | `142 V` | `1015 mm/min` (`40 IPM`) | `140 V` | `1.9 mm` (`0.075 in`) |
+| *`12 mm` (`0.472 in`)* | *Edge Start* | `620 mm/min` (`24 IPM`) | `144 V` | `745 mm/min` (`29 IPM`) | `142 V` | `2.0 mm` (`0.079 in`) |
+
+#### Official North American Fractional Inch Sizes (with Metric Equivalents)
+
+| Thickness (in / mm) | Pierce Delay | Best Quality Speed (IPM / mm/min) | Best Qual. Volts | Production Speed (IPM / mm/min) | Prod. Volts | Kerf Width (in / mm) |
+|---|---|---|---|---|---|---|
+| `1/10 in` (`2.5 mm`) | `0.2 s` | `240 IPM` (`6096 mm/min`) | `126 V` | `320 IPM` (`8128 mm/min`) | `131 V` | `0.056 in` (`1.42 mm`) |
+| `1/8 in` (`3.2 mm`) | `0.4 s` | `170 IPM` (`4318 mm/min`) | `131 V` | `263 IPM` (`6680 mm/min`) | `128 V` | `0.060 in` (`1.52 mm`) |
+| `3/16 in` (`4.8 mm`) | `0.4 s` | `120 IPM` (`3048 mm/min`) | `134 V` | `184 IPM` (`4674 mm/min`) | `130 V` | `0.061 in` (`1.55 mm`) |
+| `1/4 in` (`6.4 mm`) | `0.5 s` | `70 IPM` (`1778 mm/min`) | `137 V` | `104 IPM` (`2642 mm/min`) | `132 V` | `0.063 in` (`1.60 mm`) |
+| **`3/8 in` (`9.5 mm`)** ★ | `0.7 s` | `36 IPM` (`914 mm/min`) | `141 V` | `42 IPM` (`1067 mm/min`) | `139 V` | `0.073 in` (`1.85 mm`) |
+| *`1/2 in` (`12.7 mm`)* | *Edge Start* | `21 IPM` (`533 mm/min`) | `145 V` | `26 IPM` (`660 mm/min`) | `143 V` | `0.082 in` (`2.08 mm`) |
+
+---
+
+### 5.5 FineCut Mechanized — Air (Thin Sheet up to `4 mm` / `10 GA`)
+**Consumables:** Deflector `220955` or Shield `220948` • Retaining Cap `220854` (`220953` ohmic) • Nozzle `220930` • Electrode `220842` • Swirl Ring `220947`
+**Air Flow:** Hot `155 slpm` (`330 scfh`) • Cold `215 slpm` (`460 scfh`)
+
+| Material & Thickness (mm / GA) | Current | Cut Height (mm / in) | Pierce Height (mm / in) | Pierce Delay | Rec. Speed (mm/min / IPM) | Arc Volts | Kerf Width (mm / in) |
+|---|---|---|---|---|---|---|---|
+| **Mild Steel** `0.8 mm` (`22 GA`) | `40 A` | `1.5 mm` (`0.06"`) | `3.8 mm` (`0.15"`) | `0.1 s` | `8250 mm/min` (`325 IPM`) | `78 V` | `0.6 mm` (`0.024 in`) |
+| **Mild Steel** `1.0 mm` (`20 GA`) | `40 A` | `1.5 mm` (`0.06"`) | `3.8 mm` (`0.15"`) | `0.2 s` | `8250 mm/min` (`325 IPM`) | `78 V` | `0.7 mm` (`0.020–0.028"`) |
+| **Mild Steel** `1.5 mm` (`16 GA`) | `45 A` | `1.5 mm` (`0.06"`) | `3.8 mm` (`0.15"`) | `0.4 s` | `6400 mm/min` (`250 IPM`) | `78 V` | `1.2 mm` (`0.046 in`) |
+| **Mild Steel** `2.0 mm` (`14 GA`) | `45 A` | `1.5 mm` (`0.06"`) | `3.8 mm` (`0.15"`) | `0.4 s` | `4800 mm/min` (`200 IPM`) | `78 V` | `1.2 mm` (`0.049 in`) |
+| **Mild Steel** `3.0 mm` (`12 GA`) | `45 A` | `1.5 mm` (`0.06"`) | `3.8 mm` (`0.15"`) | `0.5 s` | `2500 mm/min` (`120 IPM`) | `78 V` | `1.3 mm` (`0.052 in`) |
+| **Mild Steel** `4.0 mm` (`10 GA`) | `45 A` | `1.5 mm` (`0.06"`) | `3.8 mm` (`0.15"`) | `0.6 s` | `1900 mm/min` (`95 IPM`) | `78 V` | `1.3 mm` (`0.051 in`) |
+| **Stainless** `1.0 mm` (`20 GA`) | `40 A` | `0.5 mm` (`0.02"`) | `2.0 mm` (`0.08"`) | `0.2 s` | `8250 mm/min` (`325 IPM`) | `68 V` | `0.6 mm` (`0.017–0.024"`) |
+| **Stainless** `1.5 mm` (`16 GA`) | `45 A` | `0.5 mm` (`0.02"`) | `2.0 mm` (`0.08"`) | `0.4 s` | `6150 mm/min` (`240 IPM`) | `70 V` | `1.0 mm` (`0.039 in`) |
+| **Stainless** `2.0 mm` (`14 GA`) | `45 A` | `0.5 mm` (`0.02"`) | `2.0 mm` (`0.08"`) | `0.4 s` | `4800 mm/min` (`200 IPM`) | `71 V` | `1.0 mm` (`0.040 in`) |
+| **Stainless** `3.0 mm` (`12 GA`) | `45 A` | `0.5 mm` (`0.02"`) | `2.0 mm` (`0.08"`) | `0.5 s` | `2550 mm/min` (`120 IPM`) | `80 V` | `1.4 mm` (`0.049 in`) |
+| **Stainless** `4.0 mm` (`10 GA`) | `45 A` | `0.5 mm` (`0.02"`) | `2.0 mm` (`0.08"`) | `0.6 s` | `1050 mm/min` (`75 IPM`) | `84 V` | `1.5 mm` (`0.055 in`) |
+
+---
+
+## 6. Consumable Wear Inspection, QtPlasmaC Statistics & Cut Quality Troubleshooting
+
+### 6.1 Hypertherm Powermax 45XP Consumable Wear & Replacement Limits
+Extracted directly from the **Powermax 45XP Operator Manual (809240, Section 11, pp. 165–166)**. The best real-world indicator of consumable wear is deteriorating cut-edge quality (sudden increase in bevel, heavy dross, or lost arcs); when cut quality drops, inspect the torch stack against these exact limits:
+
+| Consumable Part | What to Inspect | Replacement Limit / Action |
+|---|---|---|
+| **Electrode** (`220842`) | Center hafnium insert surface & pit depth | Replace if severely worn or **pit depth exceeds `1.0 mm` (`0.04 in`)** *(Hypertherm gauge `004630`)*. **Always replace Electrode & Nozzle together.** |
+| **Nozzle** (`220941` 45A / `220930` FineCut) | Center orifice roundness & interior edge | Replace immediately if the center hole is **no longer round** (oblong/keyholed or nicked). **Always replace Nozzle & Electrode together.** |
+| **Shield** (`220817` / `220948`) & **Deflector** (`220955`) | Center hole roundness & nozzle-to-shield gap | Remove and clean any accumulated slag/debris from the gap. Replace if the center hole is out-of-round or edges are damaged. |
+| **Swirl Ring** (`220857` 45A / `220947` FineCut) | Interior surface, gas holes, inner O-ring & overall length | Replace if interior is worn, gas holes are blocked, inner O-ring is cracked, or **overall length is less than `30.5 mm` (`1.2 in`)**. **Do NOT apply grease or lubricant to the swirl ring O-ring!** |
+| **Torch O-Ring** | Cracks, wear, or dryness | If dry, apply a **thin film of silicone lubricant** to the O-ring and threads (shiny, no excess buildup). Replace if cracked or worn. |
+
+### 6.2 Tracking Consumable Life in QtPlasmaC (`STATISTICS` Tab & `Change Consumables`)
+- **Built-In `STATISTICS` Tab:** QtPlasmaC automatically logs **Pierce Count**, **Torch-On / Cut Time**, **Cut Length**, and **Run Time** directly from LinuxCNC signals (no serial link to the 45XP needed), showing both the current job and a persistent running total.
+- **Resetting & Swapping:** Each running total has a **`RESET`** button (stored in plain text inside `qtplasmac.prefs` under `[STATISTICS]`). Note that QtPlasmaC keeps **one shared running total** (not separate buckets for 45 A Standard vs FineCut), so treat it as a machine hour/pierce meter or reset it when installing a fresh primary consumable set.
+- **Mid-Sheet Swaps:** Tap QtPlasmaC's built-in **`Change Consumables`** button while paused mid-job—the gantry automatically parks the torch at an easy-to-reach corner for safe replacement, then returns to the exact pause coordinate to resume cutting.
+
+### 6.3 Cut Quality Troubleshooting & Quick Reference
+
+| Symptom | Likely Cause | Fix |
+|---|---|---|
+| **Hard, thin bottom dross** (hard to chip off) | Cutting **too fast** or torch **too high** | Reduce feed rate by `10–15%`, or lower THC Target Voltage by `2–4 V` |
+| **Heavy, bubbly bottom dross** (easy to knock off) | Cutting **too slow** | Increase feed rate by `10–15%` |
+| **Top spatter / rounded top edge** | Torch **too high** or worn nozzle | Lower THC Target Voltage by `3–5 V`, verify Float Switch Travel, inspect nozzle |
+| **Torch dives into plate on corners or small holes** | Velocity Anti-Dive (VAD) threshold too low | Keep QtPlasmaC **VAD** at `85–90%` and **Hole Sensing** enabled |
+| **Excessive bevel on one side of part** | Torch not perpendicular, wrong cut direction, or worn nozzle | Square torch to slats in X & Y; cut **CW** for outside contours, **CCW** for holes; replace nozzle |
+| **Arc fires, then immediately stops ("Lost Arc OK")** | Pierce height too high, work clamp poor, or `TB6-1` wiring | Clamp work lead directly to plate; verify `3.8 mm` (`0.15"`) pierce height; check CPC Pins 12 & 14 |
+| **THC oscillates up and down** | THC `P` gain too high or `Void Sense` too sensitive | Lower QtPlasmaC **THC Speed / P-Gain** slightly; confirm THCAD `W3=IN` (`F/32`) |
+
+**THC Voltage Rule of Thumb:** Every **`1 V`** change in target arc voltage shifts torch height by roughly **`0.1–0.2 mm` (`0.004–0.008 in`)**. If you enable **Auto Volts** in QtPlasmaC, the THC samples the actual arc voltage right after pierce and locks onto it—great for compensating for consumable wear!
+
+---
+
+## Part II — Build, Wiring & Installation
+
+
+## 7. Hardware Architecture, Jumper Audit & I/O Pin Map
+
+Hold your physical boards next to **Appendix F (Sheets 1–3)** while auditing every jumper and screw terminal before applying power.
+
+> **Board Orientation Rule:** On the Mesa 7I76E Rev B (held with the RJ-45 Ethernet jack at top-left, `P3` 5 V power at bottom-left, and `TB6` on the far-right edge), **Pin 1 (black square) is at the BOTTOM** of `TB1`, `TB2`, `TB3`, `TB4`, `TB5`, and `TB6`, counting `1 → 24` **UPWARD**. On `P3`, Pin 1 (`+5 V`) is at the **TOP**.
+
+### 7.1 Mesa 7I76E Rev B Jumper Audit (`W1`–`W13`)
+
+| Jumper | Location | Required Position | Function / Verification Note |
+|---|---|---|---|
+| **`W1`** | Above `TB1` (Horizontal) | **LEFT** | Connects `VIN` to `VFIELD` (single 24 V Field PSU feeds `TB1`) |
+| **`W2`** | Next to RJ-45 (Vertical) | **DOWN** | IP Address Select Bit 0 (with `W3 UP` → EEPROM IP `10.10.10.10`) |
+| **`W3`** ★ | Next to RJ-45 (Vertical) | **UP** ★ | **MUST MOVE:** Factory default is `DOWN` (`192.168.1.121`); `UP` selects `10.10.10.10` |
+| **`W4`** | Top-Left (Vertical) | **UP** | Internal pull-ups enabled (default) |
+| **`W5`** | Top-Left (Vertical) | **UP** | 5 V I/O tolerance enabled on `P1`/`P2` (default) |
+| **`W6`** | Top-Left (Vertical) | **UP** | Pull-up resistor common = 5 V (default) |
+| **`W7`** | Left of `P1` (Vertical) | **DOWN** | `P1` breakout power disabled (default) |
+| **`W8`** | Below `TB1` (Horizontal) | **LEFT** | Normal Operate mode (not serial setup) |
+| **`W9`** | Above `P3` (Vertical) | **UP (P)** | Primary EEPROM flash memory (normal operation) |
+| **`W10`** | Between `TB2` & `TB3` | **RIGHT** | Encoder Index differential mode |
+| **`W11`** | Between `TB2` & `TB3` | **RIGHT** | Encoder B differential mode |
+| **`W12`** | Left of `P2` (Vertical) | **DOWN** | `P2` breakout power disabled (default) |
+| **`W13`** ★ | Between `TB2` & `TB3` | **RIGHT** ★ | **MUST VERIFY:** Differential Encoder A for THCAD-10 `FOUT+` / `FOUT−` |
+
+### 7.2 Mesa THCAD-10 & Powermax 45XP Voltage Divider Audit
+
+Hold the THCAD-10 with the **"MESA THC A-D"** silkscreen right-side up at the bottom. **Before mounting, photograph or transcribe the `0 V` and `FS` calibration frequencies printed on the back sticker** (needed in Section 11.4).
+
+| Board / Switch | Setting | Function |
+|---|---|---|
+| **THCAD-10 `W1`** | **UP** | Unipolar `0–10 V` input range (required for plasma arc voltage) |
+| **THCAD-10 `W2`** | **OUT (Open)** | `F/1` disabled |
+| **THCAD-10 `W3`** ★ | **IN (Shunt Installed)** | **`F/32` output frequency divider** (matches QtPlasmaC & 7I76E encoder) |
+| **THCAD-10 `W4`, `W5`** | **OUT (Open)** | `F/64` and `F/128` disabled |
+| **Powermax 45XP Divider PCB** | **`50:1`** (Switch 4 UP, 1–3 DOWN) | Factory default inside fan-side cover (`ALL DOWN = 20:1`). Scales 150 V arc → `3.0 V` into THCAD-10 (`0–10 V` range) |
+
+### 7.3 Hypertherm Powermax 45XP 14-Pin CPC Interface Pinout
+
+| CPC Socket | Signal | Internal / Spade Color | Electrical Spec | Connects To |
+|---|---|---|---|---|
+| **3 & 4** | **Torch Start** (Input) | Grn / Blk (spade) | `15 VDC` open-circuit; **dry contact closure only** | `K1` Relay NO dry contacts (`COM 11` → Pin 3, `NO 14` → Pin 4) |
+| **12 & 14** | **Arc OK / Transfer** (Output) | Red / Blk (spade) | Dry contact closure on arc transfer (`120 VAC / 1 A` max) | Pin 12 → `+24 V` Busbar; Pin 14 → `7I76E TB6-1` (`IN0`) |
+| **5 (−) & 6 (+)** | **Divided Arc Voltage** (Output) | Blk (−) / Wht (+) | `50:1` resistive divider (`16 V` max, non-isolated) | THCAD-10 `P2` Analog In (`5` → `−`, `6` → `+`) |
+| **13** | **Chassis Ground** | Grn/Yel | Power supply chassis ground | **Leave disconnected** at THCAD `P2` (prevents ground loops) |
+
+*(Sockets 1 and 2 are wired internally on the 45XP receptacle and are not used.)*
+
+### 7.4 Complete Mesa 7I76E Terminal Pin Map (`P3`, `TB1`, `TB2`, `TB3`, `TB4`, `TB5`, `TB6`)
+
+Every screw of every Mesa 7I76E terminal block is listed below, one row per screw. Rows marked <span class="spare">Spare</span> are not wired on this build — the light gray text leaves room to write in a future use with a pen on the printed manual, and the details column gives that pin's electrical rating from the Mesa 7I76E manual.
+
+> **Wiring Diagram Cross-Reference (Appendix F):**
+> - **Sheet 1** — Mesa 7I76E & THCAD-10 jumper audit and power wiring (`P3` 5 V logic, `TB1` 24 V field).
+> - **Sheet 2** — `TB2` step/dir to the 4× ClearPath-SD motors and `TB3` encoder wiring to the THCAD-10.
+> - **Sheet 3** — `TB6` 24 V field I/O, 24 V DIN busbars, `K_ESTOP` and `K1` relays, and the always-on 5 V crosshair laser (`TB4` and `TB5` are shown as 100% empty).
+
+#### Power Terminals (`P3` & `TB1`) — *see Appendix F, Sheet 1*
+- **`P3-1` (+5 V) & `P3-2` (GND):** Regulated **5 V Logic PSU** (also feeds THCAD-10 via `TB3-12` and the always-on **5 V Crosshair Alignment Laser** via a `0.5–1 A` inline fuse at the cabinet busbar). **Never apply 24 V to `P3` or the 5 V laser.**
+- **`TB1-1..4` (`VFIELD` / `+24 V`):** Regulated **24 V Field PSU** `+24 V` busbar (jumpered across `TB1-1..4`).
+- **`TB1-5..8` (`FIELD GND` / `0 V`):** 24 V Field PSU `0 V` busbar.
+- **ClearPath 75 V Motor PSU:** Wired directly to each ClearPath-SD 4-pin power plug (14–16 AWG); keep 75 V 0 V completely separate from 5 V and 24 V grounds.
+
+#### Motion Step/Dir — `TB2` (All 4 Axes; Leave `GND` & `+5VP` Screws Empty) — *see Appendix F, Sheet 2*
+
+| 7I76E Channel | Axis | `TB2` Screws (`S−`, `S+`, `D−`, `D+`) | ClearPath 8-Pin Molex (Step = Input B, Dir = Input A) |
+|---|---|---|---|
+| **CH 0 (`STEP0/DIR0`)** | **X** (Gantry Carriage) | `TB2-2, 3, 4, 5` | `S+` Pin 2 Blk, `S−` Pin 6 Yel, `D+` Pin 3 Wht, `D−` Pin 7 Brn |
+| **CH 1 (`STEP1/DIR1`)** | **Y1** (Left Gantry Master) | `TB2-8, 9, 10, 11` | `S+` Pin 2 Blk, `S−` Pin 6 Yel, `D+` Pin 3 Wht, `D−` Pin 7 Brn |
+| **CH 2 (`STEP2/DIR2`)** | **Y2** (Right Gantry Slave) | `TB2-14, 15, 16, 17` | `S+` Pin 2 Blk, `S−` Pin 6 Yel, `D+` Pin 3 Wht, `D−` Pin 7 Brn |
+| **CH 3 (`STEP3/DIR3`)** | **Z** (Torch Lifter) | `TB2-20, 21, 22, 23` | `S+` Pin 2 Blk, `S−` Pin 6 Yel, `D+` Pin 3 Wht, `D−` Pin 7 Brn |
+
+> **Shielded Cat7 Axis Cabling — Telco Standard Pair Mapping (Custom Cables):**
+> If your gantry runs **shielded Cat7** instead of Teknic's factory colored control pigtails, use the standard telco pair order (`Blue / Orange / Green / Brown`) which maps 1-to-1 to the 8-pin Molex connector (`Pins 1–4 = +`, `Pins 5–8 = −`):
+> - **Pair 1 (`Blue / White-Blue`):** Molex Pins **1 & 5** (`HLFB+` / `HLFB−`)
+> - **Pair 2 (`Orange / White-Orange`):** Molex Pins **2 & 6** (`STEP+` / `STEP−`)
+> - **Pair 3 (`Green / White-Green`):** Molex Pins **3 & 7** (`DIR+` / `DIR−`)
+> - **Pair 4 (`Brown / White-Brown`):** Molex Pins **4 & 8** (`Enable+` / `Enable−`)
+> - **Shield & Flex Rules:** Land the cable drain/shield on **cabinet earth ground at the cabinet end ONLY** (leave floating at the motor end). Run a 30-second continuity beep at one motor's 8-pin Molex plug before landing wires on `TB2`/`TB6`, and confirm **stranded** Cat7 is used in moving drag chains (solid-core Cat7 work-hardens and fractures under flex).
+
+**`TB2` Screw-by-Screw Pin List** (spare `GND` / `+5VP` screws are write-in rows) — *see Appendix F, Sheet 2*:
+
+| `TB2` Screw | 7I76E Signal | Signal / Function | Wiring / Electrical Details |
+|---|---|---|---|
+| `TB2-1` | `GND` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 5 V logic ground.</span> |
+| **`TB2-2`** | `STEP0−` | **X Step −** | X (Gantry Carriage) ClearPath `S−` Pin 6 Yellow — 5 V differential step/dir output (RS-422-compatible, `24 mA` drive). |
+| **`TB2-3`** | `STEP0+` | **X Step +** | X (Gantry Carriage) ClearPath `S+` Pin 2 Black — 5 V differential step/dir output (RS-422-compatible, `24 mA` drive). |
+| **`TB2-4`** | `DIR0−` | **X Dir −** | X (Gantry Carriage) ClearPath `D−` Pin 7 Brown — 5 V differential step/dir output (RS-422-compatible, `24 mA` drive). |
+| **`TB2-5`** | `DIR0+` | **X Dir +** | X (Gantry Carriage) ClearPath `D+` Pin 3 White — 5 V differential step/dir output (RS-422-compatible, `24 mA` drive). |
+| `TB2-6` | `+5VP` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. PTC-protected `+5 V` output for field wiring.</span> |
+| `TB2-7` | `GND` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 5 V logic ground.</span> |
+| **`TB2-8`** | `STEP1−` | **Y1 Step −** | Y1 (Left Gantry Master) ClearPath `S−` Pin 6 Yellow — 5 V differential step/dir output (RS-422-compatible, `24 mA` drive). |
+| **`TB2-9`** | `STEP1+` | **Y1 Step +** | Y1 (Left Gantry Master) ClearPath `S+` Pin 2 Black — 5 V differential step/dir output (RS-422-compatible, `24 mA` drive). |
+| **`TB2-10`** | `DIR1−` | **Y1 Dir −** | Y1 (Left Gantry Master) ClearPath `D−` Pin 7 Brown — 5 V differential step/dir output (RS-422-compatible, `24 mA` drive). |
+| **`TB2-11`** | `DIR1+` | **Y1 Dir +** | Y1 (Left Gantry Master) ClearPath `D+` Pin 3 White — 5 V differential step/dir output (RS-422-compatible, `24 mA` drive). |
+| `TB2-12` | `+5VP` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. PTC-protected `+5 V` output for field wiring.</span> |
+| `TB2-13` | `GND` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 5 V logic ground.</span> |
+| **`TB2-14`** | `STEP2−` | **Y2 Step −** | Y2 (Right Gantry Slave) ClearPath `S−` Pin 6 Yellow — 5 V differential step/dir output (RS-422-compatible, `24 mA` drive). |
+| **`TB2-15`** | `STEP2+` | **Y2 Step +** | Y2 (Right Gantry Slave) ClearPath `S+` Pin 2 Black — 5 V differential step/dir output (RS-422-compatible, `24 mA` drive). |
+| **`TB2-16`** | `DIR2−` | **Y2 Dir −** | Y2 (Right Gantry Slave) ClearPath `D−` Pin 7 Brown — 5 V differential step/dir output (RS-422-compatible, `24 mA` drive). |
+| **`TB2-17`** | `DIR2+` | **Y2 Dir +** | Y2 (Right Gantry Slave) ClearPath `D+` Pin 3 White — 5 V differential step/dir output (RS-422-compatible, `24 mA` drive). |
+| `TB2-18` | `+5VP` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. PTC-protected `+5 V` output for field wiring.</span> |
+| `TB2-19` | `GND` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 5 V logic ground.</span> |
+| **`TB2-20`** | `STEP3−` | **Z Step −** | Z (Torch Lifter) ClearPath `S−` Pin 6 Yellow — 5 V differential step/dir output (RS-422-compatible, `24 mA` drive). |
+| **`TB2-21`** | `STEP3+` | **Z Step +** | Z (Torch Lifter) ClearPath `S+` Pin 2 Black — 5 V differential step/dir output (RS-422-compatible, `24 mA` drive). |
+| **`TB2-22`** | `DIR3−` | **Z Dir −** | Z (Torch Lifter) ClearPath `D−` Pin 7 Brown — 5 V differential step/dir output (RS-422-compatible, `24 mA` drive). |
+| **`TB2-23`** | `DIR3+` | **Z Dir +** | Z (Torch Lifter) ClearPath `D+` Pin 3 White — 5 V differential step/dir output (RS-422-compatible, `24 mA` drive). |
+| `TB2-24` | `+5VP` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. PTC-protected `+5 V` output for field wiring.</span> |
+
+#### Encoder / THC — `TB3` (Only 4 Screws Used; Leave All Other 20 Screws Empty) — *see Appendix F, Sheet 2*
+
+| `TB3` Screw | 7I76E Signal | Signal / Function | Wiring / Electrical Details |
+|---|---|---|---|
+| `TB3-1` | `GND` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 5 V logic ground.</span> |
+| `TB3-2` | `STEP4−` | **Optional / Reserved (Future A-Axis Rotary Pipe Cutter)** | *Optional / Reserved (Appendix B):* future 5th motor — rotary A-axis pipe cutter (`STEPGEN4`). Unused spare until the rotary attachment is added. 5 V differential step/dir output (RS-422-compatible, `24 mA` drive). |
+| `TB3-3` | `STEP4+` | **Optional / Reserved (Future A-Axis Rotary Pipe Cutter)** | *Optional / Reserved (Appendix B):* future 5th motor — rotary A-axis pipe cutter (`STEPGEN4`). Unused spare until the rotary attachment is added. 5 V differential step/dir output (RS-422-compatible, `24 mA` drive). |
+| `TB3-4` | `DIR4−` | **Optional / Reserved (Future A-Axis Rotary Pipe Cutter)** | *Optional / Reserved (Appendix B):* future 5th motor — rotary A-axis pipe cutter (`STEPGEN4`). Unused spare until the rotary attachment is added. 5 V differential step/dir output (RS-422-compatible, `24 mA` drive). |
+| `TB3-5` | `DIR4+` | **Optional / Reserved (Future A-Axis Rotary Pipe Cutter)** | *Optional / Reserved (Appendix B):* future 5th motor — rotary A-axis pipe cutter (`STEPGEN4`). Unused spare until the rotary attachment is added. 5 V differential step/dir output (RS-422-compatible, `24 mA` drive). |
+| `TB3-6` | `+5VP` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. PTC-protected `+5 V` output for field wiring.</span> |
+| **`TB3-7`** | `ENCA+` | **THCAD-10 Frequency +** | THCAD-10 `P1-2` (`FOUT+`) — encoder A input (`W13` RIGHT = differential) |
+| **`TB3-8`** | `ENCA−` | **THCAD-10 Frequency −** | THCAD-10 `P1-3` (`FOUT−`) — encoder A input |
+| **`TB3-9`** | `GND` | **THCAD-10 GND** | THCAD-10 `P1-1` (`GND`) |
+| `TB3-10` | `ENCB+` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. Encoder B input (TTL or differential; differential common-mode `−7` to `+12 V`).</span> |
+| `TB3-11` | `ENCB−` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. Encoder B input (TTL or differential; differential common-mode `−7` to `+12 V`).</span> |
+| **`TB3-12`** | `+5VP` | **THCAD-10 +5 V** | THCAD-10 `P1-6` (`+5V`) — PTC-protected `+5 V` output for field wiring. |
+| `TB3-13` | `IDX+` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. Encoder index input (TTL or differential; differential common-mode `−7` to `+12 V`).</span> |
+| `TB3-14` | `IDX−` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. Encoder index input (TTL or differential; differential common-mode `−7` to `+12 V`).</span> |
+| `TB3-15` | `GND` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 5 V logic ground.</span> |
+| `TB3-16` | `RS-422 RX+` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. RS-422 serial expansion port for Mesa sserial daughtercards (`RX+`, up to `10 Mbit/s`).</span> |
+| `TB3-17` | `RS-422 RX−` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. RS-422 serial expansion port for Mesa sserial daughtercards (`RX−`, up to `10 Mbit/s`).</span> |
+| `TB3-18` | `RS-422 TX+` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. RS-422 serial expansion port for Mesa sserial daughtercards (`TX+`, up to `10 Mbit/s`).</span> |
+| `TB3-19` | `RS-422 TX−` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. RS-422 serial expansion port for Mesa sserial daughtercards (`TX−`, up to `10 Mbit/s`).</span> |
+| `TB3-20` | `+5VP` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. PTC-protected `+5 V` output for field wiring.</span> |
+| `TB3-21` | `UNREG+` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. Alternate unregulated logic power input, `+8` to `+36 VDC` (not used — 5 V logic is fed at `P3`).</span> |
+| `TB3-22` | `UNREG+` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. Alternate unregulated logic power input, `+8` to `+36 VDC` (not used — 5 V logic is fed at `P3`).</span> |
+| `TB3-23` | `GND` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 5 V logic ground. Logic power input common.</span> |
+| `TB3-24` | `GND` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 5 V logic ground. Logic power input common.</span> |
+
+#### Spindle Interface — `TB4` (8 Screws; 100% Empty on This Build) — *see Appendix F, Sheet 3*
+
+| `TB4` Screw | 7I76E Signal | Signal / Function | Electrical Details |
+|---|---|---|---|
+| `TB4-1` | `SPINDLE−` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. Isolated analog spindle reference; supply `5–15 VDC` between `SPINDLE+` and `SPINDLE−`.</span> |
+| `TB4-2` | `SPINDLE OUT` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. Isolated analog spindle-speed output (wiper), swings between `SPINDLE−` and `SPINDLE+`.</span> |
+| `TB4-3` | `SPINDLE+` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. Isolated analog spindle reference; supply `5–15 VDC` between `SPINDLE+` and `SPINDLE−`.</span> |
+| `TB4-4` | `NC` | <span class="spare">Spare</span> | <span class="spare-spec">No connection (not connected internally).</span> |
+| `TB4-5` | `SPINDLE ENA−` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. Isolated optocoupler spindle enable output, `50 mA` max at `0–100 VDC`.</span> |
+| `TB4-6` | `SPINDLE ENA+` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. Isolated optocoupler spindle enable output, `50 mA` max at `0–100 VDC`.</span> |
+| `TB4-7` | `SPINDLE DIR−` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. Isolated optocoupler spindle direction output, `50 mA` max at `0–100 VDC`.</span> |
+| `TB4-8` | `SPINDLE DIR+` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. Isolated optocoupler spindle direction output, `50 mA` max at `0–100 VDC`.</span> |
+
+#### Extra 24 V Field I/O — `TB5` (Inputs `IN16`–`IN31`, Outputs `OUT8`–`OUT15`; 100% Empty on This Build) — *see Appendix F, Sheet 3*
+
+| `TB5` Screw | 7I76E Pin | Signal / Function | Electrical Details |
+|---|---|---|---|
+| `TB5-1` | `IN16` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sinking field input (field supply `5–32 V`). In process-data mode 2, `IN16`–`IN19` can serve as 2 MPG encoder inputs (threshold fixed at `2.5 V` for 5 V encoders).</span> |
+| `TB5-2` | `IN17` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sinking field input (field supply `5–32 V`). In process-data mode 2, `IN16`–`IN19` can serve as 2 MPG encoder inputs (threshold fixed at `2.5 V` for 5 V encoders).</span> |
+| `TB5-3` | `IN18` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sinking field input (field supply `5–32 V`). In process-data mode 2, `IN16`–`IN19` can serve as 2 MPG encoder inputs (threshold fixed at `2.5 V` for 5 V encoders).</span> |
+| `TB5-4` | `IN19` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sinking field input (field supply `5–32 V`). In process-data mode 2, `IN16`–`IN19` can serve as 2 MPG encoder inputs (threshold fixed at `2.5 V` for 5 V encoders).</span> |
+| `TB5-5` | `IN20` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sinking field input (field supply `5–32 V`; reads `HIGH` at ~60% of field voltage).</span> |
+| `TB5-6` | `IN21` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sinking field input (field supply `5–32 V`; reads `HIGH` at ~60% of field voltage).</span> |
+| `TB5-7` | `IN22` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sinking field input (field supply `5–32 V`; reads `HIGH` at ~60% of field voltage).</span> |
+| `TB5-8` | `IN23` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sinking field input (field supply `5–32 V`; reads `HIGH` at ~60% of field voltage).</span> |
+| `TB5-9` | `IN24` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sinking field input (field supply `5–32 V`; reads `HIGH` at ~60% of field voltage).</span> |
+| `TB5-10` | `IN25` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sinking field input (field supply `5–32 V`; reads `HIGH` at ~60% of field voltage).</span> |
+| `TB5-11` | `IN26` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sinking field input (field supply `5–32 V`; reads `HIGH` at ~60% of field voltage).</span> |
+| `TB5-12` | `IN27` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sinking field input (field supply `5–32 V`; reads `HIGH` at ~60% of field voltage).</span> |
+| `TB5-13` | `IN28` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sinking field input (field supply `5–32 V`; reads `HIGH` at ~60% of field voltage).</span> |
+| `TB5-14` | `IN29` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sinking field input (field supply `5–32 V`; reads `HIGH` at ~60% of field voltage).</span> |
+| `TB5-15` | `IN30` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sinking field input (field supply `5–32 V`; reads `HIGH` at ~60% of field voltage).</span> |
+| `TB5-16` | `IN31` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sinking field input (field supply `5–32 V`; reads `HIGH` at ~60% of field voltage).</span> |
+| `TB5-17` | `OUT8` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sourcing (high-side) field output, `350 mA` max per output (`60 mA` for inductive loads without a flyback diode); `1.4 A` max per 8-output driver chip.</span> |
+| `TB5-18` | `OUT9` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sourcing (high-side) field output, `350 mA` max per output (`60 mA` for inductive loads without a flyback diode); `1.4 A` max per 8-output driver chip.</span> |
+| `TB5-19` | `OUT10` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sourcing (high-side) field output, `350 mA` max per output (`60 mA` for inductive loads without a flyback diode); `1.4 A` max per 8-output driver chip.</span> |
+| `TB5-20` | `OUT11` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sourcing (high-side) field output, `350 mA` max per output (`60 mA` for inductive loads without a flyback diode); `1.4 A` max per 8-output driver chip.</span> |
+| `TB5-21` | `OUT12` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sourcing (high-side) field output, `350 mA` max per output (`60 mA` for inductive loads without a flyback diode); `1.4 A` max per 8-output driver chip.</span> |
+| `TB5-22` | `OUT13` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sourcing (high-side) field output, `350 mA` max per output (`60 mA` for inductive loads without a flyback diode); `1.4 A` max per 8-output driver chip.</span> |
+| `TB5-23` | `OUT14` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sourcing (high-side) field output, `350 mA` max per output (`60 mA` for inductive loads without a flyback diode); `1.4 A` max per 8-output driver chip.</span> |
+| `TB5-24` | `OUT15` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sourcing (high-side) field output, `350 mA` max per output (`60 mA` for inductive loads without a flyback diode); `1.4 A` max per 8-output driver chip.</span> |
+
+#### 24 V Field I/O — `TB6` (Inputs `IN0`–`IN15` Bottom, Outputs `OUT0`–`OUT7` Top) — *see Appendix F, Sheet 3*
+
+| `TB6` Screw | 7I76E Pin | Signal / Function | Physical Wiring & Logic |
+|---|---|---|---|
+| **`TB6-1`** | `IN0` | **Arc OK (Transfer)** | CPC Pin 14 (CPC Pin 12 tied to `+24 V` Busbar) — `HIGH = Arc Transferred` |
+| **`TB6-2`** | `IN1` | **Z Float Switch** | Torch breakaway/float microswitch (fed from `+24 V`) — triggers ohmic-free material probe |
+| **`TB6-3`** | `IN2` | **Crash Switch #1** | 24 V PNP inductive/breakaway crash sensor (direct to `TB6-3`, no relay) |
+| **`TB6-4`** | `IN3` | **Crash Switch #2** | 24 V PNP inductive/breakaway crash sensor (direct to `TB6-4`, no relay) |
+| **`TB6-5`** | `IN4` | **E-Stop Status** | `K_ESTOP` Contact 3 (`31←+24V`, `34→TB6-5`) — `HIGH = Safe/Run`, `0 V = Tripped` |
+| **`TB6-6`** | `IN5` | **X Axis HLFB** | X ClearPath Pin 5 Red (`HLFB−`); Pin 1 Grn (`HLFB+`) → `+24 V` Busbar |
+| **`TB6-7`** | `IN6` | **Y1 Axis HLFB** | Y1 ClearPath Pin 5 Red (`HLFB−`); Pin 1 Grn (`HLFB+`) → `+24 V` Busbar |
+| **`TB6-8`** | `IN7` | **Y2 Axis HLFB** | Y2 ClearPath Pin 5 Red (`HLFB−`); Pin 1 Grn (`HLFB+`) → `+24 V` Busbar |
+| **`TB6-9`** | `IN8` | **Z Axis HLFB** | Z ClearPath Pin 5 Red (`HLFB−`); Pin 1 Grn (`HLFB+`) → `+24 V` Busbar |
+| **`TB6-10`** | `IN9` | **Optional: Water-Table Max Float** | *Optional (Appendix D):* 24 V max-level float switch in the side sight-glass tube — hard overflow cutoff for the `OUT4` fill valve. Otherwise spare. (Diagram Sheet 3 also lists `IN9` as a possible future ohmic probe sense.) 24 V sinking field input (field supply `5–32 V`; reads `HIGH` at ~60% of field voltage). |
+| **`TB6-11`** | `IN10` | **Optional: Water-Table Low Float** | *Optional (Appendix D):* low-level float switch in the same sight-glass tube to stop auto-drain just below the slats. Otherwise spare. (Diagram Sheet 3 lists `TB6-11`–`TB6-16` as possible future physical Cycle Start / Pause / MPG buttons.) 24 V sinking field input (field supply `5–32 V`; reads `HIGH` at ~60% of field voltage). |
+| `TB6-12` | `IN11` | **Optional / Reserved (Future A-Axis Rotary Pipe Cutter)** | *Optional / Reserved (Appendix B):* future A-axis ClearPath `HLFB` (or rotary home sensor). Unused spare until the rotary attachment is added. 24 V sinking field input (field supply `5–32 V`; reads `HIGH` at ~60% of field voltage). |
+| `TB6-13` | `IN12` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sinking field input (field supply `5–32 V`; reads `HIGH` at ~60% of field voltage).</span> |
+| `TB6-14` | `IN13` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sinking field input (field supply `5–32 V`; reads `HIGH` at ~60% of field voltage).</span> |
+| `TB6-15` | `IN14` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sinking field input (field supply `5–32 V`; reads `HIGH` at ~60% of field voltage).</span> |
+| `TB6-16` | `IN15` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sinking field input (field supply `5–32 V`; reads `HIGH` at ~60% of field voltage).</span> |
+| **`TB6-17`** | `OUT0` | **Torch Start (`K1`)** | `TB6-17` → `K_ESTOP` Contact 2 (`21→24`) → `K1` Coil `A1` (`A2→0 V`, `1N4004` diode) |
+| **`TB6-18`** | `OUT1` | **Z ClearPath Enable** | `TB6-18` → **Z** ClearPath Pin 4 (`ENA+`); homes Z up out of the way **FIRST** on `F2` |
+| **`TB6-19`** | `OUT2` | **X ClearPath Enable** | `TB6-19` → **X** ClearPath Pin 4 (`ENA+`); homes X **SECOND** after Z clears |
+| **`TB6-20`** | `OUT3` | **Y1+Y2 Tandem Enable** | `TB6-20` → **both Y1 & Y2** ClearPath Pin 4 (`ENA+`) tied together; homes gantry **THIRD** |
+| **`TB6-21`** | `OUT4` | **Optional: Water Up** | *Optional (Appendix D):* `WATER UP` solenoid valve — pressurizes the sub-tank to raise the water. Otherwise spare. 24 V sourcing (high-side) field output, `350 mA` max per output (`60 mA` for inductive loads without a flyback diode); `1.4 A` max per 8-output driver chip. |
+| **`TB6-22`** | `OUT5` | **Optional: Water Down** | *Optional (Appendix D):* `WATER DOWN` vent solenoid valve — lowers/drains the water (also used by `AUTO DRAIN`). Otherwise spare. 24 V sourcing (high-side) field output, `350 mA` max per output (`60 mA` for inductive loads without a flyback diode); `1.4 A` max per 8-output driver chip. |
+| `TB6-23` | `OUT6` | **Optional / Reserved (Future A-Axis Rotary Pipe Cutter)** | *Optional / Reserved (Appendix B):* future A-axis ClearPath `Enable+`; its `Enable−` returns through `K_ESTOP`, matching Z/X/Y1+Y2. Unused spare until the rotary attachment is added. 24 V sourcing (high-side) field output, `350 mA` max per output (`60 mA` for inductive loads without a flyback diode); `1.4 A` max per 8-output driver chip. |
+| `TB6-24` | `OUT7` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sourcing (high-side) field output, `350 mA` max per output (`60 mA` for inductive loads without a flyback diode); `1.4 A` max per 8-output driver chip.</span> |
+
+*Electrical notes (Mesa 7I76E manual):* `TB6-1`–`TB6-4` (`IN0`–`IN3`) can also be read as `0–36.3 V` analog inputs (8-bit) in process-data modes 1 & 2, but on this build they are used as plain 24 V digital inputs. All `TB6`/`TB5` inputs are 24 V sinking inputs, and all outputs are 24 V sourcing outputs.
+
+*(All 4 ClearPath Pin 8 `Enable−` wires tie together and return to `24 V 0 V` through **`K_ESTOP` Contact 1 (`11←24V 0V`, `14→All 4× ENA−`)**, so pressing E-Stop instantaneously kills all four motors in hardware! The 5 V crosshair alignment laser runs always-on from the 5 V Logic PSU via a `0.5–1 A` inline fuse—NOT from `TB6`.)*
+
+---
+
+## 8. Teknic ClearPath-SD Firmware, Configuration & Auto-Tune
+
+Teknic's **ClearPath MSP** software (`Teknic_ClearPath_MSP_v2.0.145.zip`, already saved in `Plasma-Board/Firmware/LinuxCNC/`) runs on **Windows x86/x64** (either a Windows laptop plugged into each motor's micro-USB port, or a Windows VM on Linux with USB passthrough for VID:PID **`2890:0201`**).
+
+> **CRITICAL ORDER OF OPERATIONS:** Always flash motor firmware **BEFORE** configuring settings or running Auto-Tune. Updating ClearPath firmware invalidates previously saved `.mtr` configuration files.
+
+### Step-by-Step ClearPath-SD Setup (Repeat for X, Y1, Y2, and Z)
+
+1. **Firmware Check & Update:**
+   - Power the 75 V DC motor supply (with E-Stop pressed or Enable disconnected so motors cannot move unexpectedly) and plug the USB cable into one ClearPath-SD motor.
+   - Launch **ClearPath MSP**, press **`Ctrl+G`** to inspect the motor's current firmware version.
+   - Go to **`File → Firmware Update`** and flash the latest bundled firmware if newer than what is on the motor.
+2. **Operating Mode & Input Resolution:**
+   - Select **Step and Direction** mode.
+   - Set **Input Resolution** to **`1600 steps/rev`** (recommended starting balance of speed and resolution; see Section 9.1 for `800` and `6400` options).
+   - Verify **RAS** (Regressive Auto-Spline) smoothing is at Teknic's default for plasma gantry work.
+3. **Hardstop Homing Configuration:**
+   - Open **Homing Setup** and enable **Hardstop Homing**.
+   - Set **Homing Occurs:** **`Upon First Enable Only`** *(NOT "Upon Every Enable")*.
+     - *Why:* When LinuxCNC toggles `F2` (Machine Power) or recovers from a soft pause, `TB6-18`/`19`/`20` (`OUT1`–`OUT3`) toggle ClearPath Enable. **"Upon First Enable Only"** guarantees the gantry **never** attempts a surprise mid-sheet re-home. To force a fresh hardstop home, simply cycle the 75 V DC motor supply (and logic backup if fitted).
+   - Set **Homing Direction** toward each axis's physical hardstop (`Z` = UP toward top stop; `X` = left/home stop; `Y1` & `Y2` = front/home stops — verify both `Y1` and `Y2` drive in the *same physical direction* toward the front stops!).
+   - Set a **conservative Homing Torque Limit** (e.g., `15–20%`) and **low Homing Speed / Acceleration** for safe, gentle contact against the hardstops.
+   - Set a small **Home Offset** (e.g., `3–5 mm` / `0.12–0.20 in`) so the axis backs cleanly off the hardstop once homed.
+4. **HLFB Configuration (Day 1 Default):**
+   - Open **`Advanced → HLFB Configuration`** and set **HLFB Mode = `Servo On`**.
+   - In `Servo On` mode, the motor closes its HLFB output whenever enabled and healthy, and opens it immediately on any shutdown, following error, over-temp, or jam. Wired to `TB6-6`–`TB6-9` (`IN5`–`IN8`), LinuxCNC instantly halts motion and kills the torch if any single axis faults. *(See Appendix C if you ever want to switch HLFB to `Measured Torque` PWM monitoring later.)*
+5. **Loaded Auto-Tune & Backup:**
+   - With the motor **coupled to the real gantry/Z mechanics** (belts tensioned, pinions engaged on racks, torch mounted on Z), run **ClearPath Auto-Tune** in MSP. *(For tandem `Y1`/`Y2`, uncouple or follow Teknic's dual-motor gantry tuning procedure so the two motors do not fight each other during the tuning sweep.)*
+   - Save each motor's finished config file (`X.mtr`, `Y1.mtr`, `Y2.mtr`, `Z.mtr`) into `Plasma-Board/Firmware/LinuxCNC/` for backup.
+
+> **Technical Note — Why Not Add External Linear Scales / Magnetic Strips for Closed-Loop PID?**
+> Each ClearPath-SD already runs a high-bandwidth internal closed-loop PID on its shaft encoder. Adding an outer LinuxCNC PID loop from a magnetic strip on the gantry places belt stretch and pinion-to-rack backlash *between* the two loops, causing hunting/oscillation on fast plasma corners. A properly tensioned XL belt + spring-loaded pinion + loaded ClearPath Auto-Tune easily holds `< 0.10 mm` (`0.004 in`) repeatability—an order of magnitude tighter than a `1.3–1.9 mm` (`0.05–0.08 in`) plasma kerf. Consistent linear stretch over `1220 mm` (`48 in`) is cleanly corrected via `STEP_SCALE`.
+
+---
+
+## 9. Drivetrain Math, `STEP_SCALE` & Z-Axis Calibration (Metric + Imperial)
+
+### 9.1 X, Y1, and Y2 Rack-and-Pinion Drivetrain Math
+
+- **Belt Reduction:** `ATP16XL050` (16-tooth driver) → `ATP50XL050` (50-tooth driven) = **`50 / 16 = 3.125 : 1`**
+- **Pinion:** `PSC1024` Module 1.0, 24-tooth straight spur pinion
+  - Pitch Diameter: `Dp = 1.0 × 24 = 24.000 mm` (`0.9449 in`)
+  - Pitch Circumference: `π × 24.000 = 75.3982 mm` (`2.9684 in`)
+- **Linear Travel per ClearPath Motor Revolution:**
+  - `75.3982 / 3.125` = **`24.1274 mm/rev`** (**`0.9499 in/rev`**)
+
+| ClearPath Input Resolution | `STEP_SCALE` (Metric) | `STEP_SCALE` (Imperial) | Resolution per Step (mm / in) | Max Speed @ 1500 RPM (mm/min / IPM) | Max Speed @ 3000 RPM (mm/min / IPM) |
+|---|---|---|---|---|---|
+| `800 steps/rev` | `33.1573 steps/mm` | `842.1949 steps/in` | `0.0302 mm` / `0.00119 in` | `36,191 mm/min` / `1,425 IPM` | `72,382 mm/min` / `2,850 IPM` |
+| **`1600 steps/rev` ★** | **`66.3146 steps/mm`** | **`1684.3898 steps/in`** | **`0.0151 mm` / `0.00059 in`** | **`36,191 mm/min` / `1,425 IPM`** | **`72,382 mm/min` / `2,850 IPM`** |
+| `6400 steps/rev` | `265.2582 steps/mm` | `6737.5591 steps/in` | `0.0038 mm` / `0.00015 in` | `36,191 mm/min` / `1,425 IPM` | `72,382 mm/min` / `2,850 IPM` |
+
+*★ Recommended starting value: **`1600 steps/rev`** (`STEP_SCALE = 66.3146` in a metric `.ini`). Gives `0.015 mm` (`0.0006 in`) step resolution while staying well within Mesa 7I76E and ClearPath step-frequency limits.*
+
+### 9.2 Table Travel Limits (`MIN_LIMIT` / `MAX_LIMIT`) & Suggested Rapid Speeds
+
+| Parameter | Metric Value | Imperial Equivalent | Notes / `.ini` Key |
+|---|---|---|---|
+| **X Cut Area (4'×4' Build)** | `0.0` to `1220.0 mm` | `0.0` to `48.03 in` (`4.0 ft`) | `[AXIS_X] MIN_LIMIT / MAX_LIMIT` |
+| **Y Cut Area (4'×4' Build)** | `0.0` to `1220.0 mm` | `0.0` to `48.03 in` (`4.0 ft`) | `[AXIS_Y] MIN_LIMIT / MAX_LIMIT` (match `JOINT_1` & `JOINT_2`) |
+| **Z Travel (Typical Lifter)** | `-100.0` to `0.0 mm` | `-3.94` to `0.0 in` | `Z = 0` at top hardstop; downward is negative |
+| **X/Y Rapid Velocity (Safe Start)** | `15,000 mm/min` (`250 mm/s`) | `590 IPM` (`9.84 in/s`) | `MAX_VELOCITY = 250.0` (mm/s in `.ini`); raise after testing |
+| **X/Y Acceleration (Safe Start)** | `1,500 mm/s²` | `59.1 in/s²` (`~0.15 G`) | `MAX_ACCELERATION = 1500.0`; plasma prefers crisp accel (`0.15–0.30 G`) |
+| **Z Rapid Velocity / Accel** | `3,000 mm/min` (`50 mm/s`) / `500 mm/s²` | `118 IPM` (`1.97 in/s`) / `19.7 in/s²` | Fast touch-off & responsive THC tracking |
+
+*Note: If your measured physical travel on this 4'×4' table is slightly larger (e.g., `1250 × 1250 mm` / `49.2 × 49.2 in`), update `MAX_LIMIT` in `[AXIS_X]`, `[AXIS_Y]`, and their matching `[JOINT_n]` sections. If you later adapt this LinuxCNC base for the separate **5'×10' (`1524 × 3048 mm` / `60 × 120 in`)** table, update travel limits AND re-verify the plasma interface, voltage divider / THCAD model (e.g., THCAD-300 vs. THCAD-10), and cut charts for that table's plasma cutter.*
+
+### 9.3 Z-Axis Leadscrew Calibration (2-Minute Procedure)
+
+Until the exact Z-axis screw lead is measured, use a **`5.0 mm` (`0.1969 in`) pitch placeholder**:
+- At `1600 steps/rev`: `STEP_SCALE = 1600 / 5.0` = **`320.0 steps/mm`** (**`8128.0 steps/in`**)
+- *(Other common leads at `1600 steps/rev`: `4 mm` = `400.0 steps/mm` [`10160 steps/in`]; `8 mm` = `200.0 steps/mm` [`5080 steps/in`]; `10 mm` = `160.0 steps/mm` [`4064 steps/in`]; `5 TPI / 0.200"` = `314.9606 steps/mm` [`8000 steps/in`].)*
+
+**2-Minute Caliper / Dial-Indicator Verification:**
+1. Clamp a digital caliper or dial indicator vertically against the Z carriage and zero it.
+2. In LinuxCNC MDI, command a `25.0 mm` (`0.984 in`) move: `G91 G1 Z-25 F300` (then `G90`).
+3. Read the actual physical travel (`Measured`).
+4. Calculate the exact scale:
+```text
+New_STEP_SCALE = Current_STEP_SCALE × (Commanded / Measured)
+```
+   *Example:* If you commanded `25.0 mm` with `320.0` and it moved `20.0 mm` (actually a 4 mm screw), `320.0 × (25.0 / 20.0) = 400.0 steps/mm`.
+5. Update `STEP_SCALE` under `[JOINT_3]` in your `.ini` file and verify `G91 G1 Z-25` moves `25.00 ± 0.05 mm` (`0.984 ± 0.002 in`).
+
+### 9.4 X & Y Tape-Measure Check
+Mark a fine cross on scrap steel or masking tape at `X0 Y0`, jog `1000.0 mm` (`39.370 in`) along X, and mark again. Measure with a calibrated tape/rule. If it reads `1000.5 mm`, refine `STEP_SCALE = 66.3146 × (1000.0 / 1000.5) = 66.2815`. Repeat for Y.
+
+---
+
+## 10. Debian 13 + LinuxCNC 2.9.10 Installation & M720q Setup
+
+### 10.1 Installing the Official LinuxCNC 2.9.10 Debian 13 (Trixie) ISO
+1. Download the official **Debian 13 (Trixie) LinuxCNC `PREEMPT-RT` ISO** from `linuxcnc.org/downloads/`.
+2. Flash to a USB drive with BalenaEtcher, Rufus, or `dd`.
+3. Boot the Lenovo ThinkCentre M720q (press `F12` at startup) with an **active internet connection** (Wi-Fi or temporary Ethernet), choose **Graphical Install**, and set hostname to `plasma-table` (convenient for Tailscale & Samba).
+4. After first boot, pull **LinuxCNC 2.9.10** and verify the real-time kernel:
+```bash
+sudo apt update && sudo apt upgrade -y
+```
+*(`sudo apt update` downloads the latest list of available packages; `sudo apt upgrade -y` then installs all available updates, with `-y` answering "yes" automatically. `&&` runs the upgrade only if the update succeeded. Run the apt cleanup below first.)*
+```bash
+uname -a   # Should show: ... PREEMPT_RT ...
+```
+
+**Debian 13 ISO apt cleanup (do this once before `apt update`):** The LinuxCNC Debian 13 ISO can leave duplicate `debian.org` entries in `/etc/apt/sources.list` (duplicate-source warnings) and a `qtpyvcp` repository whose GPG key is missing (`NO_PUBKEY` / "not signed" errors). Comment out the duplicate ISO entries and remove the `qtpyvcp` list file:
+```bash
+sudo sed -i '/^[^#].*debian\.org/s/^/# /' /etc/apt/sources.list && sudo rm -f /etc/apt/sources.list.d/*qtpyvcp* && sudo apt update
+```
+*(If `/etc/apt/sources.list` ends up with every line commented, Debian 13 is using `/etc/apt/sources.list.d/debian.sources` instead — that is fine. Only run the `sed` once.)*
+
+**What each part does:**
+- `sudo sed -i '/^[^#].*debian\.org/s/^/# /' /etc/apt/sources.list` — Edits `/etc/apt/sources.list` in place (`-i`). It finds every line that is not already commented out (`^[^#]`) and mentions `debian.org`, and adds a `#` comment marker at the start of it (`s/^/# /`), so those duplicate ISO entries are ignored instead of deleted.
+- `sudo rm -f /etc/apt/sources.list.d/*qtpyvcp*` — Deletes the `qtpyvcp` repository file whose signing key is missing; `-f` means no error if the file is not there.
+- `sudo apt update` — Reloads the package lists so you can check that the duplicate-source and missing-key warnings are gone.
+- `&&` — Runs the next command only if the one before it succeeded.
+
+### 10.2 Lenovo ThinkCentre M720q (`i5-8500T`) BIOS Tuning Checklist
+Press `F1` at boot to enter Lenovo BIOS Setup, then apply these real-time latency settings:
+- **CPU / Power Management:** Disable **Intel C-States** (C1E, C3, C6, C7), disable **Intel SpeedStep (EIST)**, and disable **Turbo Boost**.
+- **PCIe / Devices:** Disable **PCIe ASPM** (Active State Power Management), disable **Legacy USB Support** (keep USB 3.0 xHCI enabled for the touchscreen), and disable **Wake-on-LAN** / **ERP / Deep Sleep**.
+- **Hyper-Threading:** Test with it enabled first; if `latency-test` shows spikes above `50,000 ns`, disable **Hyper-Threading** in BIOS and re-test.
+- **GRUB Kernel Isolation (Optional if jitter > 40 µs):** Add `isolcpus=1,2,3 idle=poll intel_idle.max_cstate=0` to `GRUB_CMDLINE_LINUX_DEFAULT` in `/etc/default/grub` and run `sudo update-grub`.
+
+### 10.3 Latency Test Verification
+Open a terminal and run:
+```bash
+latency-test
+```
+While it runs for 10–15 minutes, stress the machine (drag windows, play a 1080p video, open a browser). Because the Mesa 7I76E generates all step pulses in hardware FPGA, only the **Servo Thread (1 ms / 1,000,000 ns)** matters:
+- **Target Max Jitter (Servo Thread):** `< 50,000 ns` (`50 µs`) — ideally `15,000–35,000 ns`.
+
+### 10.4 Dual-Network Setup (Dedicated Mesa Ethernet + Wi-Fi/Tailscale)
+Keep the M720q's onboard Intel Gigabit Ethernet dedicated strictly to the Mesa 7I76E with **no default gateway**, while Wi-Fi provides Internet and Tailscale access.
+
+Using `nmcli` (replace `enp0s31f6` if `ip a` shows a different Ethernet interface name):
+```bash
+nmcli con add type ethernet ifname enp0s31f6 con-name mesa-7i76e \
+  ipv4.method manual ipv4.addresses 10.10.10.1/24 ipv4.never-default yes
+nmcli con up mesa-7i76e
+```
+Disable Ethernet interrupt coalescing for rock-solid Mesa packet timing:
+```bash
+sudo ethtool -C enp0s31f6 rx-usecs 0
+```
+*(To persist `ethtool` across reboots, add a one-line `/etc/NetworkManager/dispatcher.d/99-mesa-ethtool` script.)*
+
+### 10.5 Verify Mesa 7I76E Communication
+Power on the 5 V Logic PSU and 24 V Field PSU, connect a Cat5e/Cat6 patch cable between the M720q Ethernet jack and the 7I76E RJ-45 jack, and run:
+```bash
+ping -c 4 10.10.10.10
+mesaflash --device 7i76e --addr 10.10.10.10 --readhmid
+```
+You should see `< 0.5 ms` ping responses and a clean printout of the 7I76E firmware (`5` stepgens, `1` encoder, `sserial` field I/O).
+
+### 10.6 ASUS VT229H 21.5" Touchscreen Setup
+- Connect both **HDMI** and the **USB-B upstream cable** from the VT229H to the M720q.
+- Debian 13 recognizes the 10-point capacitive panel natively via `hid-multitouch` with zero extra drivers.
+- QtPlasmaC includes a built-in touch-friendly numeric keypad and keyboard; you can also install `onboard` (`sudo apt install onboard`) if you want an OS-level virtual keyboard for desktop tasks.
+- **Touchscreen tip — remove XFCE's auto-hiding bottom dock:** The Debian 13 XFCE desktop has a second panel (**Panel 2**, the auto-hiding dock at the bottom of the screen) that pops up over QtPlasmaC's bottom tab bar (`MAIN` / `CONVERSATIONAL` / `PARAMETERS` / `SETTINGS` / `STATISTICS`) when your finger touches the bottom edge. Right-click the top panel → **Panel → Panel Preferences**, choose **Panel 2** in the panel selector, and click the **−** (Remove) button. The top panel stays, and the QtPlasmaC tabs are always reachable.
+- **Touchscreen tip — no screensaver, screen lock, display sleep, suspend, or login password:** A screensaver or blanked/locked screen mid-cut hides the controls and is dangerous, and on this dedicated touchscreen controller a login password is unnecessary. Paste this single block into a terminal to remove the XFCE screensaver and lock screen, turn off display blanking and power saving, prevent system suspend/hibernate, and boot straight into the XFCE desktop with LightDM auto-login:
+```bash
+sudo apt purge -y xfce4-screensaver light-locker
+xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/dpms-enabled -n -t bool -s false
+xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/blank-on-ac -n -t int -s 0
+xfconf-query -c xfce4-power-manager -p /xfce4-power-manager/inactivity-on-ac -n -t uint -s 0
+xset s off -dpms
+sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
+sudo mkdir -p /etc/lightdm/lightdm.conf.d
+printf '[Seat:*]\nautologin-user=%s\nautologin-user-timeout=0\n' "$USER" \
+  | sudo tee /etc/lightdm/lightdm.conf.d/50-autologin.conf
+```
+  *(Reboot afterwards, then confirm the screen stays on after the idle timeout and that the M720q boots straight to the desktop with no password prompt.)*
+
+  **What each line does:**
+  - `sudo apt purge -y xfce4-screensaver light-locker` — Uninstalls the XFCE screensaver and the `light-locker` screen locker completely (`-y` answers "yes" to the confirmation), so neither can ever start.
+  - `xfconf-query ... dpms-enabled ... false` — Turns off display power management in XFCE Power Manager, so the monitor is never powered down when idle. `-n -t bool` creates the setting as a true/false value if it does not exist yet.
+  - `xfconf-query ... blank-on-ac ... 0` — Sets the idle time before the screen goes blank on AC power to `0` (never blank).
+  - `xfconf-query ... inactivity-on-ac ... 0` — Sets XFCE Power Manager's "when inactive on AC power" action to `0` (do nothing), so the computer never goes to sleep from being idle.
+  - `xset s off -dpms` — Turns off the X display server's own built-in screensaver (`s off`) and monitor power saving (`-dpms`) for the current session.
+  - `sudo systemctl mask sleep.target ... hybrid-sleep.target` — Blocks the system sleep, suspend, hibernate and hybrid-sleep states entirely, so nothing (a timer, a menu item, a lid event) can put the M720q to sleep.
+  - `sudo mkdir -p /etc/lightdm/lightdm.conf.d` — Creates the folder where extra LightDM (login screen) settings files go; `-p` does nothing if it already exists.
+  - `printf ... | sudo tee .../50-autologin.conf` — Writes a small LightDM settings file that logs in your current user account (`$USER`) automatically at boot with no password prompt. `printf` produces the three lines of text, and `tee` saves them into the file as administrator. The backslash at the end of the `printf` line just continues the command onto the next line.
+
+---
+
+## 11. LinuxCNC 2.9 (`pncconf`) & QtPlasmaC Configuration
+
+### 11.1 Generating the Base Config with `pncconf`
+1. From the Debian Applications menu, launch **CNC → Mesa Configuration Wizard (`pncconf`)**.
+2. **Machine Name:** `plasma-4x4` • **Units:** **Metric (`mm`)** • **GUI:** **QtPlasmaC** (select the `16x9` / `1920x1080` layout for your ASUS VT229H).
+3. **Mesa Board:** Select **`7i76e-Internal Data`**, IP **`10.10.10.10`**, Servo Period **`1000000 ns`** (`1 ms`), Discovery: `hm2_eth`.
+4. **Axes / Tandem Gantry:**
+   - `StepGen 0` → **X Axis**
+   - `StepGen 1` → **Y Axis** (Tandem Joint 1)
+   - `StepGen 2` → **Y2 Tandem** (Tandem Joint 2 — invert `STEP_SCALE` sign if the right motor faces the opposite direction!)
+   - `StepGen 3` → **Z Axis**
+5. **I/O Mapping in `pncconf`:**
+   - `TB6 IN0` → `Plasma: Arc OK`
+   - `TB6 IN1` → `Plasma: Float Switch`
+   - `TB6 IN2` & `TB6 IN3` → `Plasma: Breakaway` (OR-ed in HAL so either crash sensor trips)
+   - `TB6 IN4` → `External E-Stop`
+   - `TB6 IN5..IN8` → `X/Y1/Y2/Z Amp Fault` (ClearPath HLFB; invert pin `-not` because `Servo On` is `HIGH = OK`, `LOW = Fault`)
+   - `TB6 OUT0` → `Plasma: Torch On`
+   - `TB6 OUT1` / `OUT2` / `OUT3` → **3-Channel Sequential ClearPath Enable** (`OUT1` = Z, `OUT2` = X, `OUT3` = Y1+Y2; driven via HAL `timedelay` in Section 11.3, with shared `Enable−` return gated by `K_ESTOP`)
+   - `TB3 Encoder 0` → `Plasma: Arc Voltage (THCAD)`
+
+### 11.2 Working in Both Metric and Imperial
+Your machine runs natively in metric (`LINEAR_UNITS = mm` in `[TRAJ]`), which never prevents cutting imperial parts:
+- **G-Code Files:** LinuxCNC honors `G21` (millimeters) and `G20` (inches) automatically on the fly—you can run an inch `.ngc` file right after a metric `.ngc` file without changing any machine config.
+- **`MM INCH` User Button:** QtPlasmaC 2.9.10 has no stock mm/inch toggle on the `MAIN` screen. The custom **`MM INCH`** User Button (Row 7, right column — see Section 4.1) runs the small helper `dro_units.py`, which toggles the interpreter between `G21` (mm) and `G20` (inch) while the machine is idle; the DRO follows the interpreter units, so the `X / Y / Z` readout flips too. Loading or starting a program restores the units set by that G-code file.
+- **No rounding drift:** LinuxCNC always stores machine coordinates internally in the native units (`[TRAJ] LINEAR_UNITS = mm`). `MM INCH` only changes how the DRO displays numbers and how new MDI commands are read, so flipping back and forth never accumulates rounding error.
+- **Material Table:** Keep all QtPlasmaC Material Table entries in **metric** (`mm` and `mm/min`) to match `LINEAR_UNITS = mm`; QtPlasmaC automatically converts feed rates and kerf values when a `G20` inch file runs.
+
+### 11.3 LinuxCNC `.ini` Homing Settings for ClearPath Hardstop Homing
+Because the ClearPath-SD drives perform their own physical hardstop homing automatically on the first `F2` Enable after DC power-up, configure LinuxCNC for **immediate homing** (no switch search):
+
+```ini
+[TRAJ]
+COORDINATES = XYYZ
+LINEAR_UNITS = mm
+ANGULAR_UNITS = degree
+NO_FORCE_HOMING = 0
+
+# Z Axis (Joint 3) — Homes first (Sequence 0)
+[JOINT_3]
+HOME = 0.0
+HOME_OFFSET = 0.0
+HOME_SEARCH_VEL = 0.0
+HOME_LATCH_VEL = 0.0
+HOME_SEQUENCE = 0
+
+# X Axis (Joint 0) — Homes second (Sequence 1)
+[JOINT_0]
+HOME = 0.0
+HOME_OFFSET = 0.0
+HOME_SEARCH_VEL = 0.0
+HOME_LATCH_VEL = 0.0
+HOME_SEQUENCE = 1
+
+# Tandem Y1 & Y2 (Joints 1 & 2) — Negative sequence (-2) synchronizes tandem gantry
+[JOINT_1]
+HOME = 0.0
+HOME_OFFSET = 0.0
+HOME_SEARCH_VEL = 0.0
+HOME_LATCH_VEL = 0.0
+HOME_SEQUENCE = -2
+
+[JOINT_2]
+HOME = 0.0
+HOME_OFFSET = 0.0
+HOME_SEARCH_VEL = 0.0
+HOME_LATCH_VEL = 0.0
+HOME_SEQUENCE = -2
+```
+
+> **Power-Up Safety — Mesa 7I76E Boots Locked OFF (Zero Glitching):**
+> Unlike hobby microcontrollers, the Mesa 7I76E's 24 V field I/O boots in a **latched startup fault state with all 16 outputs forced OFF** until LinuxCNC connects over Ethernet and explicitly clears it. A **50 ms hardware watchdog** immediately drops all outputs OFF if LinuxCNC freezes or Ethernet disconnects. Nothing moves on cabinet power-up until you clear E-Stop (`F1`) and press Machine Power (`F2`).
+
+**HAL Snippet — Sequential Hardstop Homing (`Z → X → Y1+Y2`) on `F2`:**
+Add these lines to your `custom.hal` so pressing `F2` enables Z first (lifting the torch safely out of the way), waits `4 s` for Z to finish hardstop homing, enables X, waits `6 s` for X, and then enables tandem Y1+Y2 together (adjust delays to match your measured homing times):
+
+```hal
+# Sequential ClearPath Enable: Z (OUT1) -> +4s X (OUT2) -> +10s Y1+Y2 (OUT3)
+loadrt timedelay names=ena-delay-x,ena-delay-y
+addf ena-delay-x servo-thread
+addf ena-delay-y servo-thread
+
+setp ena-delay-x.on-delay  4.0   # Wait 4 s for Z to retract to top hardstop
+setp ena-delay-x.off-delay 0.0   # Drop instantly when F2 / E-Stop turns off
+setp ena-delay-y.on-delay  10.0  # Wait 10 s total for Z + X before enabling Y1+Y2
+setp ena-delay-y.off-delay 0.0
+
+net machine-is-enabled <= halui.machine.is-on
+net machine-is-enabled => hm2_7i76e.0.7i76.0.0.output-01   # TB6-18: Z Enable
+net machine-is-enabled => ena-delay-x.in ena-delay-y.in
+net ena-x-out          <= ena-delay-x.out => hm2_7i76e.0.7i76.0.0.output-02  # TB6-19: X Enable
+net ena-y-out          <= ena-delay-y.out => hm2_7i76e.0.7i76.0.0.output-03  # TB6-20: Y1+Y2 Tandem
+```
+
+**Clean Startup Sequence Every Morning:**
+1. Turn on 5 V, 24 V, and 75 V DC supplies (motors remain completely disabled); verify E-Stop is released.
+2. Open QtPlasmaC, clear E-Stop (`F1`), and press **Power On (`F2`)**.
+3. Watch the automatic sequential hardstop home: **Z** lifts to its top stop first → **X** homes left → **Y1+Y2** home and square the gantry together.
+4. Tap **Home All** in QtPlasmaC (does **not** move the motors since `HOME_SEARCH_VEL = 0`; simply switches LinuxCNC from Joint Mode into World Mode at `G53 X0 Y0 Z0`).
+
+**Per-Axis `HOME` Buttons & Re-Homing on Demand (`custom.hal`):** The individual **`HOME`** buttons beside `X`, `Y`, and `Z` in the `DRO` panel (and **`HOME ALL`**) assert LinuxCNC's `joint.N.homing` signals. On the real M720q, `custom.hal` can tie each axis's `joint.N.homing` to briefly drop and re-assert that axis's split Enable output (**`OUT1`** = Z, **`OUT2`** = X, **`OUT3`** = Y1+Y2) and then wait for HLFB to return high. With ClearPath-SD set to **Home Upon Every Enable** in MSP, both **`HOME ALL`** and each individual **`HOME`** button then trigger ClearPath's built-in hardstop homing cleanly (`HOME` beside `Y` cycles `OUT3`, so Y1 and Y2 home together). *(Note: this differs from the "Upon First Enable Only" setting in Section 8, which avoids re-homing whenever `F2` toggles Enable; choose one approach and keep `F2` / `custom.hal` behavior consistent with it. In the simulator there are no drives, so these buttons just fake-home in place.)*
+
+### 11.4 THCAD-10 Calibration Sticker Math & QtPlasmaC Entry
+Every Mesa THCAD-10 has a factory calibration sticker on the back listing two frequencies (recorded in `F/1` mode):
+- **`FZERO`** (0 V input frequency, typically `~115–125 kHz`)
+- **`FFS`** (Full-Scale 10 V input frequency, typically `~915–940 kHz`)
+
+The THCAD converts input voltage to frequency linearly:
+```text
+V_in = V_FS × (F_OUT − F_ZERO) / (F_FS − F_ZERO)
+```
+Because **`W3 = IN` (`F/32`)** and the Powermax 45XP divider is **`50:1`**, enter these exact values in QtPlasmaC's **Settings** tab (or let `pncconf` compute `Voltage Scale` and `Voltage Offset`):
+- **THCAD Full Scale:** `10` V
+- **THCAD Divider:** `32` (for `W3 = IN`)
+- **Plasma Voltage Divider:** `50` (for Powermax 45XP `50:1` DIP)
+- **THCAD 0 V Frequency:** *(your exact sticker `0 V` kHz value)*
+- **THCAD Full-Scale Frequency:** *(your exact sticker `FS` kHz value)*
+
+*Manual HAL Verification Formula (for `plasmac.voltage-scale` and `plasmac.voltage-offset`):*
+- `offset = (FZERO_Hz / 32)` (Hz at 0 V seen by 7I76E encoder)
+- `scale = (10.0 × 50.0) / ((FFS_Hz − FZERO_Hz) / 32)` (Volts per Hz)
+
+**THCAD-10 LED Sanity Check:**
+- **Green LED (`CR5`):** Glowing **steady** = isolated 5 V power OK.
+- **Yellow LED (`CR2`):** Blinking slowly (`~0.5 Hz`) at 0 V input, speeding up to `~3.3 Hz` at full scale.
+
+### 11.5 Z Float Switch Travel Calibration
+1. Place a flat piece of steel scrap on the slats directly under the torch.
+2. Jog Z down slowly until the torch shield **just touches** the plate (slide a piece of paper under the shield to feel light drag). Zero the Z DRO (`Z = 0`).
+3. Continue jogging Z down in `0.1 mm` (`0.004 in`) increments until **`Float Switch`** lights up in QtPlasmaC's HAL/Status panel.
+4. Read the Z DRO distance (e.g., `-3.40 mm` / `-0.134 in`). Enter that positive value (`3.40 mm`) as **Float Switch Travel** in QtPlasmaC's **Parameters** tab.
+5. Run a **Probe Test** in QtPlasmaC and verify the torch touches, retracts, and parks at the exact commanded cut height (`1.5 mm` / `0.060 in` — verify with a `1.5 mm` / `1/16 in` feeler gauge!).
+
+### 11.6 First Dry-Run Commissioning (Plasma Cutter OFF!)
+Before ever turning on the Powermax 45XP:
+1. Verify E-Stop button immediately drops `K_ESTOP`, kills ClearPath Enable, and trips LinuxCNC E-Stop.
+2. Jog `X+` (right), `Y+` (away/back), `Z+` (up) at slow speed—confirm every direction and that `Y1` and `Y2` move identically without racking.
+3. Trip Crash Switch #1 and #2 by hand—confirm QtPlasmaC reports **Breakaway**.
+4. Press **Torch Pulse** (with 45XP unplugged/OFF)—confirm `K1` relay clicks and its LED illuminates, and confirm `K1` will **not** click while E-Stop is pressed.
+
+---
+
+## Part III — Appendices
+
+
+## Appendix A: Wireless Gamepad / Xbox-Style Controller Jogging
+
+A wireless gamepad is an easy way to jog the ArcRunner from the table instead of tapping the on-screen arrows — handy when you are leaning over the water pan lining up the laser crosshair. LinuxCNC reads the controller directly through its `hal_input` helper, and the layout below is **safety-first**: the sticks do nothing unless you are holding a shoulder bumper (**dead-man**), the zeroing and shuttle buttons only work while `LB` is held, and **Cycle Start is deliberately not mapped**, so you can never fire the torch from the handheld.
+
+> **Jogging only works in Manual mode with the machine on and idle.** LinuxCNC ignores `halui` jog and MDI requests while a program is running. Use `Back` to pause first. The gamepad is a convenience control, **not** a safety device — it has no E-Stop. Keep the cabinet E-Stop within reach.
+
+### A.1 Recommended Hardware & Why a 2.4 GHz Dongle Beats Bluetooth
+
+**Recommended:** a **2.4 GHz USB-dongle XInput controller with Hall-effect sticks**, such as the **EasySMX X05 Pro** (**Black** recommended over White, which shows plasma soot quickly), the **8BitDo Ultimate 2C Wireless**, or the **GameSir Nova Lite**. *Hall-effect* sticks sense position magnetically instead of with carbon wiper tracks, so metal dust in the shop does not wear them into stick drift.
+
+**Why a 2.4 GHz USB dongle is better than Bluetooth here:**
+- **Sleep/wake:** A Bluetooth controller that goes to sleep after sitting idle (often about 15 minutes) disappears from Linux, and its `/dev/input/event*` device is removed. LinuxCNC's `hal_input` does not re-attach to it when it wakes, so the gamepad stays dead until LinuxCNC is restarted. A 2.4 GHz dongle stays plugged in and stays registered as the controller even while the gamepad sleeps, so the Linux input device survives sleep/wake. If the wireless link drops while jogging, the stick values fall back to zero and motion stops.
+- **Steel cabinet:** The Lenovo M720q sits inside a steel control enclosure, which blocks radio signals. Plug the dongle into a **short USB extension cable** brought out through the side of the cabinet.
+
+**EasySMX X05 Pro trigger quirk:** reviews report an occasional spike to 100% on the analog triggers when they are in analog mode. This layout therefore uses the **digital shoulder bumpers (`LB` / `RB`)** as the dead-man buttons and never reads the analog triggers (`LT` / `RT`).
+
+**Why a handheld helps with jogging:** QtPlasmaC's `X+ / X− / Y+ / Y− / Z+ / Z−` jog arrows (and the Conversational shape icons) are **fixed-size image files**, so `torban_ca.qss` cannot enlarge them. (`torban_ca.qss` does make the bottom navigation tabs `MAIN` / `CONVERSATIONAL` / `PARAMETERS` / `SETTINGS` / `STATISTICS` taller, with `min-height: 44px`, for easier touchscreen tapping.) A handheld controller or a wired MPG pendant avoids small on-screen arrows altogether.
+
+**Alternative — a wired MPG pendant:** A wired pendant with a real **normally-closed (NC) E-Stop contact** can put that contact in series with the `K_ESTOP` loop, giving a hardware E-Stop in your hand (a wireless pendant's E-Stop is only a software stop). A **24 V (5–24 V) MPG** can use the spare `TB5-1` / `TB5-2` inputs, which can act as MPG encoder inputs in process-data mode 2 (Section 7.4). **Do not** plan on the `TB3` encoder input for a 5 V handwheel: on this build the THCAD-10 already uses that encoder's A channel (`TB3-7` / `TB3-8`).
+
+### A.2 Button Map (Safety-First Layout, with Torch / Laser Mode)
+
+| Control | Action | What LinuxCNC Does |
+|---|---|---|
+| **Hold `LB`** | Dead-man **Slow / Creep Jog** — `500 mm/min` (`20 IPM`) for precise laser alignment. `LB` is also the modifier for the zeroing and mode buttons. | Sets jog speed to `500` while held |
+| **Hold `RB`** | Dead-man **Fast Jog** — `5000 mm/min` (`200 IPM`) for crossing the bed. | Sets jog speed to `5000` while held |
+| **Neither `LB` nor `RB` held** | Sticks disabled — bump-safe when the controller is set on the bench. | Jog speed = `0` |
+| **Left Stick** (`abs-x`, `abs-y`) | Proportional **X / Y** jog (push gently to creep, fully to reach the selected speed). | `halui.axis.x.analog`, `halui.axis.y.analog` |
+| **Right Stick Up/Down** (`abs-ry`) | Proportional **Z** jog. | `halui.axis.z.analog` |
+| **`LB + A`** | **Torch Mode.** Lifts Z to safe height, drives the **torch nozzle** to work `(0, 0)`, and switches zeroing to the **torch**. | `o<goto_torch> call` + sets mode = Torch |
+| **`LB + B`** | **Laser Mode.** Lifts Z to safe height, drives the **laser crosshair** to work `(0, 0)`, and switches zeroing to the **laser**. | `o<goto_laser> call` + sets mode = Laser |
+| **`LB + X`** | **Zero X** under whichever is active: the torch nozzle in Torch Mode, the laser crosshair in Laser Mode. | `o<zero_x> call` |
+| **`LB + Y`** | **Zero Y** under the active torch nozzle or laser crosshair. | `o<zero_y> call` |
+| **`LB + Start`** | **Zero X & Y** together under the active torch nozzle or laser crosshair. | `o<zero_xy> call` |
+| **`Start` alone** | Nothing — unmapped on purpose. | — |
+| **`Back` / `Select`** (no modifier) | Instant **Pause / Feed Hold**. | `halui.program.pause` |
+
+> **WARNING — No Cycle Start on the gamepad.** Cycle Start is intentionally left off the handheld controller so you can never accidentally fire the plasma torch while holding it. Start a job from the touchscreen `CYCLE START` button only.
+
+**Modal Torch / Laser Mode.** The controller remembers which of `LB + A` or `LB + B` you pressed last:
+- **Torch Mode** (after `LB + A`): you lined up with the **torch nozzle**, so `LB + X`, `LB + Y`, and `LB + Start` zero right where the nozzle is — no offset.
+- **Laser Mode** (after `LB + B`): you lined up with the **laser crosshair**, so the same zero buttons apply the saved `[LASER_OFFSET]` and put work zero under the laser.
+- Each mode button also shows an on-screen message (`MODE: TORCH` or `MODE: LASER`), and each zero shows what it zeroed under (e.g., `Zeroed X & Y under LASER`), so you always know which mode is active.
+- **At LinuxCNC startup the mode is Torch Mode** until you press `LB + B` once. If you normally line up with the laser, press `LB + B` after starting (it also lifts Z and moves the laser to the current work origin).
+
+**Shuttle check with `LB + A` and `LB + B`:** Alternating them shuttles the head between torch-on-`(0, 0)` and laser-on-`(0, 0)`, so you can visually confirm the alignment whenever you like. Both moves use **`G90` (absolute)** coordinates rather than `G91` (incremental): each press goes to one fixed work position, so pressing the same button twice — or ten times — always ends at the same spot and can **never** step further and run away.
+
+**Safe Z before every shuttle move:** A plain `G0 X Y` leaves Z where it is, so a nozzle resting on the plate would drag across it. Both shuttle subroutines first move Z to **machine `Z -10 mm`** (`-0.394 in`), 10 mm below the top hardstop, and only then move X/Y. Because that height is an absolute machine position (`G53`), repeated presses always return to the same height and never climb or dig in. To eyeball a mark up close, nudge Z down with the right stick once the head is parked.
+
+**Soft limits:** If a shuttle move would go outside the machine travel — for example `LB + A` to a work origin that was set under the laser within `50 mm` of the front edge — LinuxCNC's soft limits block the move **before** anything moves and show a limit message. Nothing crashes. With the laser behind the torch (Section 2.2), putting the laser on a point near the front edge leaves the torch `50 mm` further back, inside the bed; the torch itself would have to go to that point, which is the move the soft limit can refuse. Keeping the sheet (or alignment point) at least the offset distance in from that edge avoids the message.
+
+### A.3 How Laser-Offset Zeroing Works (and the Trust Test)
+
+**The question:** if the laser crosshair is on the spot you want as `(0, 0)`, and you simply zero X and Y there, is zero in the wrong spot? **Yes** — a plain `X0 Y0` puts `(0, 0)` under the **torch nozzle**, and the laser is offset from the nozzle. Laser-offset zeroing fixes this by telling LinuxCNC where the **torch** is *relative to the laser spot*, instead of calling the torch position zero. In **Laser Mode** the zero buttons do this automatically; in **Torch Mode** they do the plain zero, because the nozzle itself is on the spot.
+
+**Sign — use the saved offset as-is, not negated.** When QtPlasmaC's own `LASER` button sets the origin, it runs `G10 L20 P0 X<laser offset X> Y<laser offset Y>` with the values stored in `[LASER_OFFSET]`. The Laser Mode subroutines do exactly the same thing, so they agree with the touchscreen.
+
+**Worked example** (Section 2.2): `[LASER_OFFSET]` `X = 0.0 mm`, `Y = +50.0 mm` — the laser sits `50 mm` **behind** the torch (toward the front of the table, `Y−`).
+1. In Laser Mode, you jog until the **laser crosshair** is on the plate corner. The **torch nozzle** is then `50 mm` further back, at `Y = +50.0 mm` relative to that corner.
+2. `LB + Start` runs `G10 L20 P0 X0.0 Y50.0`, which tells LinuxCNC *"the torch is currently at `(0, +50.0)`"*. That places **`(0, 0)` right under the laser crosshair**.
+3. `LB + A` then lifts Z and drives the torch forward onto the corner (and switches to Torch Mode); `LB + B` lifts Z and drives the laser back over it (and switches to Laser Mode).
+
+If your laser is mounted on the other side, your saved `Y` offset will be negative, and the same rule still holds: copy the saved signed values straight in.
+
+**60-Second Calibration & Sharpie `+` Trust Test:**
+1. **Calibrate:** Put scrap on the slats and fire one quick `TORCH PULSE` to make a tiny dimple. Do not move X or Y. Press `X0Y0` so `(0, 0)` is the torch center on the dimple.
+2. Jog X and Y until the **laser crosshair** is centered on that dimple. The DRO now reads the offset; save it with `SETTINGS → SET OFFSETS` (Section 2.2), and copy those signed numbers into the subroutines in A.4.
+3. **Trust test:** Draw a Sharpie `+` anywhere on the scrap.
+4. Press `LB + B` to enter **Laser Mode** (message `MODE: LASER`). Jog the **laser crosshair** onto your Sharpie `+` and press `LB + Start` (message `Zeroed X & Y under LASER`).
+5. Press `LB + A` and watch Z lift, then the **torch nozzle** drive over and stop dead-center on your Sharpie `+`. Press `LB + B` to bring the laser back over it. Repeat a couple of times.
+6. **Torch Mode check:** With the torch on the `+`, press `LB + Start` (message `Zeroed X & Y under TORCH`). The DRO should stay at `X0 Y0` — zeroing in Torch Mode does not shift anything.
+7. Because the laser is mounted **dead-vertical**, the offset stays the same on 16-gauge sheet and 1/2" plate.
+
+### A.4 Step-by-Step Setup
+**Step 1 — Let your user account read the controller (`udev` rule).** Linux only lets members of the `input` group read game controllers by default. Create a small rule file:
+
+```bash
+sudo nano /etc/udev/rules.d/99-gamepad.rules
+```
+
+*Opens (or creates) the rule file `99-gamepad.rules` in the system device-rule folder, using the `nano` editor with administrator rights.* Paste this single line, then save with `Ctrl+O`, `Enter`, and exit with `Ctrl+X`:
+
+```text
+SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_JOYSTICK}=="1", GROUP="input", MODE="0660"
+```
+
+*This matches only joystick/gamepad event devices and gives the `input` group read/write access to them; other devices are untouched.*
+
+```bash
+sudo usermod -aG input $USER
+sudo udevadm control --reload-rules && sudo udevadm trigger
+```
+
+*The first line adds your user to the `input` group (log out and back in for it to apply). The second line makes `udev` reload its rules and re-apply them to devices already plugged in, so no reboot is needed.*
+
+**Step 2 — Find the controller's exact name and test it.** Plug in the dongle, turn the controller on, then:
+
+```bash
+grep -E '^(N|H):' /proc/bus/input/devices
+ls -l /dev/input/by-id/
+```
+
+*The first command lists every input device Linux sees: `N:` lines are names and `H:` lines show which `/dev/input/event*` belongs to each. The second lists stable device links by name. Look for the controller (e.g., a name containing `X05`) and note a distinctive part of its name.*
+
+```bash
+sudo apt install evtest
+sudo evtest
+```
+
+*Installs `evtest`, then lets you pick the controller by number and watch live events while you move sticks and press buttons. Confirm the names: left stick `ABS_X` / `ABS_Y`, right stick up/down `ABS_RY`, `LB` = `BTN_TL`, `RB` = `BTN_TR`, `Back` = `BTN_SELECT`. Press `Ctrl+C` to quit. Also note whether pushing a stick **up** gives a negative value (normal for gamepads).*
+
+**Step 3 — Tell LinuxCNC where the subroutines are, and add the button commands to the `.ini` file.** Close LinuxCNC and open your machine's `.ini` (e.g., `~/linuxcnc/configs/<machine>/<machine>.ini`).
+
+```bash
+mkdir -p ~/linuxcnc/nc_files/subroutines
+```
+
+*Creates the folder that will hold the five small subroutine files (`-p` means "don't complain if it already exists").*
+
+In the `[RS274NGC]` section, add the new folder to `SUBROUTINE_PATH` (keep what is already there, separated by colons):
+
+```ini
+[RS274NGC]
+SUBROUTINE_PATH = ./:../../nc_files:~/linuxcnc/nc_files/subroutines
+```
+
+*`SUBROUTINE_PATH` is the list of folders LinuxCNC searches when a program or MDI command calls a subroutine stored in its own file, such as `o<zero_x> call`. Adding the new folder lets the gamepad buttons find the files from Step 4 no matter which configuration folder LinuxCNC starts from.*
+
+Then add a `[HALUI]` section (or add these lines to it if it already exists). Each `MDI_COMMAND` is numbered in order, starting at `00`:
+
+```ini
+[HALUI]
+# 00 = LB + X     : Zero X under the active torch / laser
+MDI_COMMAND = o<zero_x> call
+# 01 = LB + Y     : Zero Y under the active torch / laser
+MDI_COMMAND = o<zero_y> call
+# 02 = LB + Start : Zero X and Y under the active torch / laser
+MDI_COMMAND = o<zero_xy> call
+# 03 = LB + A     : Safe-Z, torch nozzle onto work (0, 0), Torch Mode
+MDI_COMMAND = o<goto_torch> call
+# 04 = LB + B     : Safe-Z, laser crosshair onto work (0, 0), Laser Mode
+MDI_COMMAND = o<goto_laser> call
+```
+
+*Each line tells `halui` which G-code to run when the matching button pin turns on. `o<name> call` runs the subroutine in the file `name.ngc`. The actual moves and offsets live in those files, so the `.ini` stays short and the offsets are edited in one place.*
+
+**Step 4 — Create the five subroutine files.** Each file goes in `~/linuxcnc/nc_files/subroutines/` and must have the same name as the subroutine it contains. Lines in parentheses are comments; `(MSG, ...)` shows a message on the QtPlasmaC screen.
+
+```ngc
+(file goto_torch.ngc - LB + A)
+o<goto_torch> sub
+#<u> = [[1 + #<_metric> * 24.4] / 25.4]
+G53 G0 Z[-10 * #<u>]
+G90 G0 X0 Y0
+(MSG, MODE: TORCH - zeroing at nozzle)
+o<goto_torch> endsub
+M2
+```
+
+*`#<u>` is the unit-safe multiplier: `1` in mm mode, `1/25.4` in inch mode (`#<_metric>` is `1` in `G21` and `0` in `G20`). `G53 G0 Z[-10 * #<u>]` lifts Z to machine `Z -10 mm` before any X/Y motion, so the nozzle never drags across the plate. `G90 G0 X0 Y0` then puts the torch nozzle on work `(0, 0)`. `M2` marks the end of the file.*
+
+```ngc
+(file goto_laser.ngc - LB + B)
+o<goto_laser> sub
+#<u> = [[1 + #<_metric> * 24.4] / 25.4]
+G53 G0 Z[-10 * #<u>]
+G90 G0 X[0.0 * #<u>] Y[50.0 * #<u>]
+(MSG, MODE: LASER - zeroing at laser crosshair)
+o<goto_laser> endsub
+M2
+```
+
+*Same safe Z lift first. The X/Y move sends the **torch** to the saved laser offset, which puts the **laser crosshair** on work `(0, 0)`. **Replace `0.0` (X) and `50.0` (Y) with your saved `[LASER_OFFSET]` values, keeping their signs** (same sign QtPlasmaC uses).*
+
+```ngc
+(file zero_x.ngc - LB + X)
+o<zero_x> sub
+#<u> = [[1 + #<_metric> * 24.4] / 25.4]
+M66 P0 L0
+o100 if [#5399 EQ 1]
+  G10 L20 P0 X[0.0 * #<u>]
+  (MSG, Zeroed X under LASER)
+o100 else
+  G10 L20 P0 X0
+  (MSG, Zeroed X under TORCH)
+o100 endif
+o<zero_x> endsub
+M2
+```
+
+```ngc
+(file zero_y.ngc - LB + Y)
+o<zero_y> sub
+#<u> = [[1 + #<_metric> * 24.4] / 25.4]
+M66 P0 L0
+o100 if [#5399 EQ 1]
+  G10 L20 P0 Y[50.0 * #<u>]
+  (MSG, Zeroed Y under LASER)
+o100 else
+  G10 L20 P0 Y0
+  (MSG, Zeroed Y under TORCH)
+o100 endif
+o<zero_y> endsub
+M2
+```
+
+```ngc
+(file zero_xy.ngc - LB + Start)
+o<zero_xy> sub
+#<u> = [[1 + #<_metric> * 24.4] / 25.4]
+M66 P0 L0
+o100 if [#5399 EQ 1]
+  G10 L20 P0 X[0.0 * #<u>] Y[50.0 * #<u>]
+  (MSG, Zeroed X & Y under LASER)
+o100 else
+  G10 L20 P0 X0 Y0
+  (MSG, Zeroed X & Y under TORCH)
+o100 endif
+o<zero_xy> endsub
+M2
+```
+
+*How the zero files work: `M66 P0 L0` reads digital input 0 immediately (`L0` = no waiting) and stores it in `#5399`. That input is wired in Step 5 to the mode latch, so `#5399` is `1` in Laser Mode and `0` in Torch Mode. In Laser Mode the file runs `G10 L20 P0` with the saved laser offset, putting zero under the laser; in Torch Mode it runs `G10 L20 P0` with `0`, putting zero under the nozzle. **Replace the `0.0` / `50.0` offset values with your saved `[LASER_OFFSET]` values, in mm, keeping their signs.** The `o100` labels only mark the if/else block inside each file.*
+
+**Step 5 — Add the gamepad wiring to `custom_postgui.hal`.** This file runs after the QtPlasmaC screen starts (listed as `POSTGUI_HALFILE = custom_postgui.hal` in the `.ini`). Add the following blocks to the end of it. In HAL, a line starting with `#` is a comment.
+
+```hal
+# --- Gamepad: read the controller -------------------------------------
+loadusr -W hal_input -KRAL "X05"
+```
+
+*Starts `hal_input`, which turns controller buttons and sticks into HAL pins. `-W` makes LinuxCNC wait until it is ready; `-KRAL` asks for keys, relative axes, absolute axes, and LEDs. `"X05"` is matched against the device name — replace it with the distinctive part of your controller's name from Step 2. Because it is the first (only) `hal_input` device, its pins are named `input.0.…`. The dongle must be plugged in before LinuxCNC starts, or startup stops with an error.*
+
+```hal
+# --- Gamepad: helper components ---------------------------------------
+loadrt mux4     names=joy.speed-mux
+loadrt and2     names=joy.zero-x,joy.zero-y,joy.zero-xy,joy.goto-torch,joy.goto-laser
+loadrt deadzone names=joy.dz-x,joy.dz-y,joy.dz-z
+loadrt scale    names=joy.inv-y,joy.inv-z
+loadrt flipflop names=joy.laser-mode
+
+addf joy.speed-mux   servo-thread
+addf joy.dz-x        servo-thread
+addf joy.dz-y        servo-thread
+addf joy.dz-z        servo-thread
+addf joy.inv-y       servo-thread
+addf joy.inv-z       servo-thread
+addf joy.zero-x      servo-thread
+addf joy.zero-y      servo-thread
+addf joy.zero-xy     servo-thread
+addf joy.goto-torch  servo-thread
+addf joy.goto-laser  servo-thread
+addf joy.laser-mode  servo-thread
+```
+
+*Loads the helper blocks: `mux4` picks one of four jog speeds, each `and2` requires two buttons at once (`LB` plus a button), each `deadzone` ignores tiny stick movements around center, each `scale` flips a stick's direction, and `flipflop` is the one-bit memory that holds Torch Mode (`0`) or Laser Mode (`1`). `addf` tells LinuxCNC to run each block every servo cycle; without it the block does nothing.*
+
+```hal
+# --- Dead-man speed selection (LB = slow, RB = fast) ------------------
+setp joy.speed-mux.in0 0
+setp joy.speed-mux.in1 500
+setp joy.speed-mux.in2 5000
+setp joy.speed-mux.in3 500
+net joy-lb    input.0.btn-tl => joy.speed-mux.sel0
+net joy-rb    input.0.btn-tr => joy.speed-mux.sel1
+net joy-speed joy.speed-mux.out => halui.axis.jog-speed
+```
+
+*Sets the four speeds in mm/min: `0` when no bumper is held, `500` (`20 IPM`) with `LB` only, `5000` (`200 IPM`) with `RB` only, and `500` if both are held (slow wins). The bumper signals go to the selector, and the chosen speed feeds `halui.axis.jog-speed`, the speed LinuxCNC uses for analog jogging. With speed `0`, the sticks cannot move anything.*
+
+```hal
+# --- Sticks: deadband, direction, analog jog --------------------------
+setp joy.dz-x.threshold 0.08
+setp joy.dz-y.threshold 0.08
+setp joy.dz-z.threshold 0.08
+setp joy.inv-y.gain -1
+setp joy.inv-z.gain -1
+
+net joy-x-raw input.0.abs-x-position  => joy.dz-x.in
+net joy-x     joy.dz-x.out            => halui.axis.x.analog
+
+net joy-y-raw input.0.abs-y-position  => joy.dz-y.in
+net joy-y-dz  joy.dz-y.out            => joy.inv-y.in
+net joy-y     joy.inv-y.out           => halui.axis.y.analog
+
+net joy-z-raw input.0.abs-ry-position => joy.dz-z.in
+net joy-z-dz  joy.dz-z.out            => joy.inv-z.in
+net joy-z     joy.inv-z.out           => halui.axis.z.analog
+```
+
+*A `threshold` of `0.08` means stick movement within `±0.04` of center reads as exactly zero, so a resting stick never creeps. Gamepads normally report **up** as negative, so `gain -1` flips the left stick's Y and the right stick's up/down, making push-up jog `Y+` and `Z+`. If Step 2 showed up as positive on your controller, change that gain to `1`. The left stick drives X and Y; the right stick's vertical axis drives Z. Each `halui.axis.*.analog` input is a fraction from `−1` to `+1` of the jog speed chosen above.*
+
+```hal
+# --- LB-gated zeroing buttons -----------------------------------------
+net joy-lb         => joy.zero-x.in0
+net joy-btn-x      input.0.btn-x     => joy.zero-x.in1
+net joy-zero-x     joy.zero-x.out    => halui.mdi-command-00
+
+net joy-lb         => joy.zero-y.in0
+net joy-btn-y      input.0.btn-y     => joy.zero-y.in1
+net joy-zero-y     joy.zero-y.out    => halui.mdi-command-01
+
+net joy-lb         => joy.zero-xy.in0
+net joy-btn-start  input.0.btn-start => joy.zero-xy.in1
+net joy-zero-xy    joy.zero-xy.out   => halui.mdi-command-02
+```
+
+*Each `and2` turns on only when **both** `LB` (`joy-lb`) and its button are pressed, so a bare `X`, `Y`, or `Start` press does nothing. `LB + X`, `LB + Y`, and `LB + Start` run commands `00`–`02`, which call the zeroing subroutines. Those subroutines decide for themselves whether to apply the laser offset, based on the mode.*
+
+```hal
+# --- LB + A / LB + B: shuttle moves and mode memory -------------------
+net joy-lb          => joy.goto-torch.in0
+net joy-btn-a       input.0.btn-a      => joy.goto-torch.in1
+net joy-goto-torch  joy.goto-torch.out => halui.mdi-command-03
+net joy-goto-torch  => joy.laser-mode.reset
+
+net joy-lb          => joy.goto-laser.in0
+net joy-btn-b       input.0.btn-b      => joy.goto-laser.in1
+net joy-goto-laser  joy.goto-laser.out => halui.mdi-command-04
+net joy-goto-laser  => joy.laser-mode.set
+
+net joy-laser-mode  joy.laser-mode.out => motion.digital-in-00
+
+# --- Back / Select: pause ---------------------------------------------
+net joy-pause input.0.btn-select => halui.program.pause
+```
+
+*`LB + A` turns on `joy.goto-torch`, which both runs command `03` (`goto_torch.ngc`) and resets the mode memory to `0` (Torch Mode). `LB + B` turns on `joy.goto-laser`, which runs command `04` (`goto_laser.ngc`) and sets the memory to `1` (Laser Mode). The memory keeps its value after the button is released. `joy.laser-mode.out` is connected to `motion.digital-in-00`, the LinuxCNC input that `M66 P0` reads, so the zeroing subroutines can see the mode. QtPlasmaC uses `motion.digital-in-03` for material-change confirmation, so leave that one alone; if `motion.digital-in-00` is already connected to something else in your config (check with `halcmd show pin motion.digital-in`), use a free input number and change `P0` in the three zero files to match. The mode memory starts at `0` (Torch Mode) every time LinuxCNC starts. `Back` / `Select` pauses a running program with no modifier. Nothing is connected to Cycle Start.*
+
+**Step 6 — Check the pin names, then test safely.** Start LinuxCNC with the dongle plugged in. In a terminal:
+
+```bash
+halcmd show pin input.0
+halcmd show pin joy.laser-mode
+```
+
+*The first command lists the pins `hal_input` created. Confirm `input.0.btn-tl`, `btn-tr`, `btn-a`, `btn-b`, `btn-x`, `btn-y`, `btn-start`, `btn-select`, `abs-x-position`, `abs-y-position`, and `abs-ry-position` exist; if your controller names one differently (some report the right stick's vertical axis as `abs-rz`), change that name in `custom_postgui.hal`. The second shows the mode memory: `out` should be `FALSE` at startup, `TRUE` after `LB + B`, and `FALSE` again after `LB + A`.*
+
+For the first test, turn the **plasma cutter off**, home the machine, and check: sticks alone do nothing; `LB` + left stick creeps X/Y in the expected directions; `RB` + stick moves fast; `LB` + right stick moves Z; `LB + A` and `LB + B` lift Z before moving X/Y. Then run the Sharpie `+` trust test from A.3.
+
+---
+
+## Appendix B: Future Rotary Pipe Cutter (A-Axis)
+
+The torch overhang past the water pan was built so a **removable rotary pipe chuck** can be mounted there later. This appendix reserves the wiring for it and explains how the software would switch between flat-sheet cutting and pipe cutting. Nothing here needs to be installed for normal plate cutting.
+
+### B.1 Mechanical & Capacity Overview
+
+- **Mounting:** a removable rotary chuck bolts into the **torch overhang zone** past the water pan, so the pipe turns under the torch while the gantry moves along the pipe (X) and the torch height (Z) follows the pipe surface.
+- **Capacity:** the overhang is planned to handle **at least 6" diameter pipe**. The Hypertherm Powermax 45XP cuts 6" Schedule 40 pipe wall (`7.1 mm` / `0.280 in`) and Schedule 80 wall (`11.0 mm` / `0.432 in`) — check the cut charts in Section 5 for the matching speed and pierce settings.
+- **Motor:** the Mesa 7I76E has **five** step/dir channels, and only four are used (`X`, `Y1`, `Y2`, `Z`). The fifth, `STEPGEN4`, is free for the rotary **A-axis** motor.
+
+### B.2 Reserved 7I76E Pins
+
+| 7I76E Screw | Signal | Reserved For |
+|---|---|---|
+| `TB3-2` / `TB3-3` | `STEP4−` / `STEP4+` | A-axis ClearPath step input (`S−` / `S+`) |
+| `TB3-4` / `TB3-5` | `DIR4−` / `DIR4+` | A-axis ClearPath direction input (`D−` / `D+`) |
+| `TB6-23` | `OUT6` | A-axis ClearPath `Enable+` (Pin 4). Its `Enable−` (Pin 8) joins the shared `Enable−` return through `K_ESTOP` Contact 1, the same as Z, X, and Y1+Y2, so E-Stop also kills the rotary motor. |
+| `TB6-12` | `IN11` | A-axis ClearPath `HLFB` (or a rotary home sensor) |
+
+These screws stay **unused spares** until the rotary attachment is added, so the Appendix F wiring diagrams remain accurate as drawn. Section 7 marks the same rows as reserved.
+
+### B.3 Cabinet Bulkhead Pre-Wiring (Plug-and-Play Future-Proofing)
+
+When the control cabinet is built, a single sealed **8-pin circular bulkhead connector** (for example a GX20 8-pin) or a **shielded RJ45 panel-mount jack** can be mounted on the outside of the cabinet and pre-wired to the reserved pins. Later, the rotary chuck just plugs in — no need to reopen the cabinet. Eight conductors are needed: four step/dir, two HLFB, and two Enable.
+
+Use the same **shielded Cat7 telco-pair color mapping** as the other axis cables (Section 7.4):
+
+| Bulkhead Pin | Cat7 Pair / Color | Signal | Cabinet End Lands On | Rotary ClearPath Pin |
+|---|---|---|---|---|
+| 1 | Pair 1 — `Blue` | `HLFB+` | `+24 V` field busbar | Pin 1 (`HLFB+`) |
+| 2 | Pair 2 — `Orange` | `STEP+` | `TB3-3` (`STEP4+`) | Pin 2 (`S+`) |
+| 3 | Pair 3 — `Green` | `DIR+` | `TB3-5` (`DIR4+`) | Pin 3 (`D+`) |
+| 4 | Pair 4 — `Brown` | `Enable+` | `TB6-23` (`OUT6`) | Pin 4 (`ENA+`) |
+| 5 | Pair 1 — `White-Blue` | `HLFB−` | `TB6-12` (`IN11`) | Pin 5 (`HLFB−`) |
+| 6 | Pair 2 — `White-Orange` | `STEP−` | `TB3-2` (`STEP4−`) | Pin 6 (`S−`) |
+| 7 | Pair 3 — `White-Green` | `DIR−` | `TB3-4` (`DIR4−`) | Pin 7 (`D−`) |
+| 8 | Pair 4 — `White-Brown` | `Enable−` | Shared `Enable−` return through `K_ESTOP` Contact 1 | Pin 8 (`ENA−`) |
+
+*The bulkhead pin numbers above follow the 8-pin Molex order used on the ClearPath control cable (`Pins 1–4 = +`, `Pins 5–8 = −`). If you choose a different connector, keep the same eight signals and colors and label the pins. Land the cable shield on cabinet earth at the cabinet end only.*
+
+### B.4 Dual-Launcher Workflow (`ArcRunner` vs. `ArcRunner Rotary`)
+
+**Why two desktop icons instead of a live toggle:** LinuxCNC reads the machine layout once, at startup — the kinematics (`[KINS]`), the number of motor joints (`JOINTS` = `4` or `5`), and which HLFB inputs are watched for faults. A live button cannot add a fifth motor to a running configuration. Two icons are the simple, reliable way to switch.
+
+- **`ArcRunner`** (flat sheet, `XYYZ`): 4 motors. It ignores the unplugged rotary chuck, so a missing rotary motor never trips an HLFB fault during normal plate cutting.
+- **`ArcRunner Rotary`** (pipe, `XYYZA`): adds the 5th joint (`A`, in degrees) on `STEPGEN4`, `OUT6`, and `IN11`. QtPlasmaC then shows the `A` DRO, and the `[` / `]` keys jog `A`.
+
+Each icon starts LinuxCNC with its own `.ini` file in the **same** configuration folder (`arcrunner.ini` and `arcrunner_rotary.ini`). Both point to the same material table, `qtplasmac_custom.qss` theme, `subroutines/`, and user buttons, so a cut-chart change saved in one shows up in the other. Switching takes a few seconds: press **`EXIT`**, then tap the other icon.
+
+**Step 1 — Copy the flat-sheet configuration.** With LinuxCNC closed, copy your working `.ini` and `.hal` to rotary versions in the same folder, then edit only the copies:
+
+```bash
+cd ~/linuxcnc/configs/<machine>
+cp arcrunner.ini arcrunner_rotary.ini
+cp arcrunner.hal arcrunner_rotary.hal
+```
+
+*Makes a separate rotary copy of the settings file and the HAL wiring file, so the flat-sheet setup stays untouched. Replace `<machine>` with your configuration folder name.*
+
+**Step 2 — Tell the rotary `.ini` about the fifth axis.** In `arcrunner_rotary.ini`:
+
+```ini
+[KINS]
+KINEMATICS = trivkins coordinates=XYYZA kinstype=BOTH
+JOINTS = 5
+
+[TRAJ]
+COORDINATES = X Y Z A
+ANGULAR_UNITS = degree
+```
+
+*`coordinates=XYYZA` lists the axes in joint order: joints 0–3 stay `X, Y1, Y2, Z`, and joint 4 becomes `A`. `kinstype=BOTH` keeps both joint and world jogging modes available, as on the flat-sheet setup. `JOINTS = 5` tells LinuxCNC to control five motors. `COORDINATES` lists the axes shown on screen, and `ANGULAR_UNITS = degree` makes `A` values degrees. Also point the rotary `.ini`'s `[HAL] HALFILE` at `arcrunner_rotary.hal`.*
+
+**Step 3 — Add the A-axis settings.**
+
+```ini
+[AXIS_A]
+TYPE = ANGULAR
+MAX_VELOCITY = 60
+MAX_ACCELERATION = 300
+
+[JOINT_4]
+TYPE = ANGULAR
+STEP_SCALE = 44.4444
+```
+
+*`TYPE = ANGULAR` marks `A` as a rotary axis measured in degrees. The speed and acceleration values are placeholders in degrees per second — tune them to the rotary drive. `STEP_SCALE` is the number of step pulses per degree:*
+
+**`STEP_SCALE = (motor_steps_per_rev × total_gear_ratio) / 360`**
+
+*Worked example: a ClearPath set to `1600 steps/rev` (Section 8) through a `10:1` gearbox gives `(1600 × 10) / 360 = 44.444` steps per degree. With no gearbox (`1:1`) it would be `1600 / 360 = 4.444`. Copy the remaining `[JOINT_4]` step timing, limits, and homing lines from an existing joint and adjust them for the rotary.*
+
+*`WRAPPED_ROTARY = 1` is optional and makes an angular axis work in `0`–`359.999` degrees. Leave it **off** for pipe cutting unless you have tested it, because wrapping changes how `A` moves between angles and could rotate the pipe the short way through a cut.*
+
+**Step 4 — Wire the fifth motor in `arcrunner_rotary.hal`.** Copy the step/dir, Enable, and HLFB lines used for an existing axis, and change them to `stepgen.04` (the fifth step generator), `OUT6`, and `IN11`, with joint 4. Keep the flat-sheet `arcrunner.hal` unchanged so it never expects the rotary motor.
+
+**Step 5 — Create the second desktop icon.** Save this as `~/Desktop/ArcRunner-Rotary.desktop`:
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=ArcRunner Rotary
+Comment=Pipe cutting with the rotary A-axis
+Exec=linuxcnc /home/torban/linuxcnc/configs/<machine>/arcrunner_rotary.ini
+Icon=/home/torban/linuxcnc/configs/<machine>/arcrunner-icon.png
+Terminal=false
+```
+
+*A `.desktop` file is a desktop shortcut. `Name` is the label under the icon, `Exec` is the command it runs — LinuxCNC with the rotary `.ini` — and `Icon` reuses the ArcRunner icon. `Terminal=false` means no terminal window opens. Make it executable (`chmod +x ~/Desktop/ArcRunner-Rotary.desktop`) and allow launching if the desktop asks. Make the matching flat-sheet icon point at `arcrunner.ini`.*
+
+### B.5 LightBurn Rotary Workflow (No SheetCam Needed)
+
+LightBurn has a built-in **Rotary Setup** (`Laser Tools → Rotary Setup`, `Ctrl+Shift+R`):
+1. Choose the **Chuck** rotary type and turn **Enable Rotary** on.
+2. Set **Rotary Axis** to **`A Axis`**, so rotation is written as `A` moves and the gantry `Y` stays free.
+3. Enter the pipe's **outside diameter (OD)**. LightBurn uses it to convert the flat drawing into rotation around the pipe, so re-measure it for every different pipe size.
+4. Draw the unwrapped saddle, notch, slot, or hole pattern flat in 2D, as if the pipe surface were rolled out.
+5. Export the G-code with the Custom GCode device (Section 3) to the `~/Plasma-GCode/` share and open it in QtPlasmaC. QtPlasmaC still handles pierce delay, kerf, THC, and the Z touch-off.
+6. Before cutting steel, run a dry test with the torch off and confirm one full turn reads `360` degrees on the `A` DRO.
+
+**Round pipe vs. square tube:** round pipe is straightforward — the pattern wraps around with `X`/`A` motion while Z probing and THC follow the surface. Square tube is harder: the torch must stay square to each flat face and slow down or re-orient at the corners, which needs corner-speed planning or 4-axis CAM. Treat square tube as a later project.
+
+---
+
+## Appendix C: Optional Upgrade — ClearPath HLFB Measured Torque (PWM) in LinuxCNC
+
+Your Day-1 wiring connects each motor's HLFB output directly to `7I76E TB6-6`–`TB6-9` (`IN5`–`IN8`) with ClearPath set to **`Servo On`** mode (steady `HIGH` = healthy, `LOW` = fault).
+
+If you ever want live per-axis motor load/torque gauges inside LinuxCNC **without changing a single wire or adding analog hardware**:
+1. In ClearPath MSP, change **HLFB Mode** from `Servo On` to **`Measured Torque`** and choose the **`45 Hz`** carrier frequency *(recommended over `482 Hz` because LinuxCNC's 1 kHz servo thread samples `45 Hz` with `~22` samples per period, giving `~4.5%` duty resolution cleanly in software)*.
+2. **Signal Meaning:**
+   - **`5%–95%` duty cycle:** Proportional to real-time motor torque load (`50%` = zero torque, `5%` = full negative torque, `95%` = full positive torque — or unipolar magnitude depending on MSP setting).
+   - **Steady `0%` (LOW > 50 ms):** Motor disabled or faulted!
+3. **HAL Concept:** Feed `hm2_7i76e.0.7i76.0.0.input-05..08` into a lightweight custom HAL component (or `lowpass` + `timedelay`) that averages duty cycle for a QtPlasmaC PyVCP bar gauge while tripping `amp-fault` if the pin stays `LOW` for `> 60 ms`.
+
+---
+
+## Appendix D: Optional Pressurized Sub-Tank Water-Table Level Control
+
+Even with 3-channel sequential ClearPath Enable wired on `TB6-18`–`TB6-20`, your Mesa 7I76E still has **23 spare 24 V inputs** and **12 spare 24 V outputs** available—plenty of room to add an air-pressurized sub-tank that raises and lowers the water level cleanly with **no sludge-clogged water pump**.
+
+### Recommended Pneumatic & Electrical Architecture
+- **Hold-to-Adjust Analog Level Control (2× `2/2` Normally-Closed 24 V DC Solenoid Valves):**
+  - **`TB6-21` (`OUT4`) — `WATER UP` (Pressurize / Fill Valve):** Hold the touchscreen button to admit low-pressure air into the sub-tank, smoothly raising the water in the pan to any exact height you want. Release the button and both NC valves close, locking tank pressure to hold the water right at that level.
+  - **`TB6-22` (`OUT5`) — `WATER DOWN` (Vent / Drain Valve):** Hold to vent air out of the sub-tank so gravity lowers the water to any height (or drains completely below the slats before cutting aluminum!). Release and it holds.
+- **Pneumatic Safety (MANDATORY):**
+  - Feed the `WATER UP` solenoid from a **dedicated low-pressure air regulator set to `5–10 PSI` (`0.35–0.70 bar`) maximum** — **NEVER** connect full shop air (`90–120 PSI`) to a water sub-tank!
+  - Install a **`10–15 PSI` (`0.7–1.0 bar`) mechanical safety pressure-relief valve** directly on the sub-tank.
+  - Add small **flow-control needle valves** on both the air-in and vent ports to feather the rise/fall rate slowly and smoothly.
+- **Max-Level Float Switch (`TB6-10` / `IN9`) in an External Sight-Glass Stilling Tube:**
+  - Wire a 24 V float switch to `TB6-10` (`IN9`) as a **hard max-level overflow cutoff** in HAL (and optionally wire its NC contact physically in series with the `OUT4` Fill solenoid coil so the table can never overflow even if software glitches).
+  - Mount the float switch inside a **clear vertical side sight-glass / stilling tube** tee'd off the side of the water pan **outside the plasma cut envelope** (vented at the top above the pan rim so its level matches the pan). This protects the float from the torch, blocks slag, damps water ripples, and doubles as an instant external visual water-level gauge!
+
+### Automated Water-Level Drop on Job Finish (`AUTO DRAIN`) for Submerged Cutting
+If you install the pressurized sub-tank above, adding an automatic water drop at the end of a cut job requires **zero extra hardware** beyond the existing `OUT5` (`TB6-22`) vent solenoid. Always trigger auto-drain on **job finish** (never between individual pierces/cuts, which would ruin cycle time).
+
+**Recommended Method — HAL + QtPlasmaC `AUTO DRAIN` Toggle (Works on Every Job):**
+Add the following to `custom.hal` (and pair with a QtPlasmaC toggle button named `AUTO DRAIN` so you can switch it off when running several small jobs back-to-back on the same sheet):
+
+```hal
+# Auto-Drain on Job Finish: falling edge of program-running -> gated by AUTO DRAIN toggle -> 25s vent pulse
+loadrt edge     names=job-end-edge
+loadrt and2     names=auto-drain-gate
+loadrt oneshot  names=auto-drain-timer
+loadrt or2      names=water-down-or
+
+addf job-end-edge     servo-thread
+addf auto-drain-gate  servo-thread
+addf auto-drain-timer servo-thread
+addf water-down-or    servo-thread
+
+setp job-end-edge.in-edge           TRUE   # TRUE = trigger on falling edge (job stops running)
+setp auto-drain-timer.width         25.0   # Vent duration in seconds (tune with vent needle valve)
+setp auto-drain-timer.rising        TRUE
+setp auto-drain-timer.falling       FALSE
+setp auto-drain-timer.retriggerable FALSE
+
+net prog-running      <= halui.program.is-running => job-end-edge.in
+net prog-end-pulse    <= job-end-edge.out         => auto-drain-gate.in0
+# Connect your QtPlasmaC AUTO DRAIN toggle button pin to auto-drain-gate.in1:
+# net auto-drain-en   <= qtplasmac.auto_drain_btn => auto-drain-gate.in1
+net auto-drain-trig   <= auto-drain-gate.out      => auto-drain-timer.in
+
+net auto-drain-active <= auto-drain-timer.out     => water-down-or.in0
+# Connect your manual WATER DOWN button pin to water-down-or.in1:
+# net water-down-man  <= qtplasmac.water_down_btn => water-down-or.in1
+net water-down-valve  <= water-down-or.out        => hm2_7i76e.0.7i76.0.0.output-05  # TB6-22 (OUT5)
+```
+
+- **Stopping Right Below the Slats:** Either tune `auto-drain-timer.width` (e.g., `20–30 s`) against your vent needle valve, or add an optional **low-level float switch** on `TB6-11` (`IN10`) inside the same external sight-glass tube to stop venting right below the slats.
+- **Alternative — LightBurn End G-Code:** Map `motion.digital-out-00` into `water-down-or.in0` instead of the `oneshot` timer, and place `M64 P0`, `G4 P20`, `M65 P0` right before `M2` in LightBurn's End G-Code so individual G-code files control the drain.
+
+> **Submerged Cutting Notes (Powermax 45XP):**
+> - **Mild Steel & Stainless Steel ONLY:** **Never** cut aluminum submerged—hydrogen gas becomes trapped beneath the plate and can detonate. Always drain the table below the slats before cutting aluminum.
+> - **Shallow Water Depth:** Keep water shallow over the top of the plate — roughly **`6–12 mm` (`1/4–1/2 in`)** maximum — so the 45XP's air stream clears the puddle cleanly at pierce. Your mechanical **Z float switch (`IN1`)** is a major advantage here because water will not false-trigger it the way ohmic sensing does.
+
+---
+
+## Appendix E: Commissioning & First-Cut Sign-Off Checklist
+
+- [ ] **Jumper Audit Verified:** 7I76E `W3=UP` (`10.10.10.10`), `W13=RIGHT` (Diff Enc A), THCAD-10 `W1=UP`, `W3=IN` (`F/32`), Powermax 45XP DIP = `50:1`.
+- [ ] **Power Isolation Verified:** 5 V Logic GND, 24 V Field 0 V, and 75 V Motor 0 V strictly separate; `1N4004` flyback diodes installed on `K_ESTOP` and `K1` (stripe → `A1`).
+- [ ] **M720q Ready:** Debian 13 (Trixie) `PREEMPT-RT` + LinuxCNC 2.9.10 booted, BIOS C-states/SpeedStep disabled, `latency-test` Servo Thread jitter `< 50,000 ns`, `mesaflash --readhmid` passes.
+- [ ] **ClearPath-SD Tuned:** All 4 motors firmware-updated via MSP v2.0.145, set to `1600 steps/rev`, **Hardstop Homing = Upon First Enable Only**, **HLFB = Servo On**, loaded Auto-Tune completed, `.mtr` files backed up.
+- [ ] **Calibration Complete:** Z leadscrew pitch measured & verified (`±0.05 mm` / `±0.002 in`), X/Y tape-measure verified over `1000 mm` (`39.37 in`), THCAD-10 `0V`/`FS` sticker values entered, Float Switch Travel measured with feeler gauge.
+- [ ] **Dry-Run Safety Passed:** E-Stop kills `K_ESTOP`, all 4× ClearPath `Enable−` return, and `K1`; sequential `F2` homing (`Z → X → Y1+Y2`) verified; both crash switches trip Breakaway; vertical 5 V laser `[LASER_OFFSET]` calibrated via `SETTINGS → SET OFFSETS` (example `X 0.0`, `Y +50.0 mm`).
+- [ ] **Workflow Ready:** Tailscale + Samba `\\plasma-table\nc_files` drop folder tested; LightBurn Custom GCode test square cut cleanly!
+
+---
+
+## Appendix F: Full-Page Physical Wiring Diagrams (Sheets 1–3)
+
+The following **three full-page physical wiring diagrams** are printed **sideways on US Letter portrait pages** in this PDF (the top of each diagram faces the left binding edge — turn the binder 90° clockwise to read them; the standalone `Mesa_7I76E_Physical_Wiring_Diagram.pdf` stays 11×17 landscape for large-format printing). They (included directly in the PDF edition of this manual, and archived as `Mesa_7I76E_Physical_Wiring_Diagram.pdf` in `Plasma-Board/Firmware/LinuxCNC/`) provide exact screw-by-screw wiring, wire colors, and jumper orientations:
+- **Sheet 1 of 3:** Mesa 7I76E Rev B & THCAD-10 Physical Jumper Audit & Power Wiring (`P3`, `TB1`, `W1`–`W13`, THCAD `W1`–`W5`)
+- **Sheet 2 of 3:** Screw-by-Screw Motion & THC Wiring — `TB2` (4× ClearPath-SD) & `TB3` (THCAD-10 ↔ Powermax 45XP 50:1)
+- **Sheet 3 of 3:** Screw-by-Screw 24 V Field I/O Wiring — `TB6`, 24 V DIN Busbars, `K_ESTOP` & `K1` Relays, and Always-On 5 V Crosshair Laser
