@@ -348,7 +348,7 @@ PY
 # qtplasmac_custom.py creates qtplasmac.laser_touch and qtplasmac.units_toggle at startup.
 # user_periodic.py rewrites the TORCH MODE / LASER MODE label (found by its code) and the
 # DRO top bar UNITS MM / UNITS INCH label every ~100 ms.
-for f in qtplasmac_custom.py user_periodic.py duty_cycle.py arcrunner_postgui.hal; do
+for f in qtplasmac_custom.py user_periodic.py duty_cycle.py tip_change.py arcrunner_postgui.hal; do
     if [ ! -f "$PACK_DIR/$f" ]; then
         echo "Missing $PACK_DIR/$f"
         exit 1
@@ -377,6 +377,13 @@ if [ -f "$CFG/duty_cycle.py" ] && ! cmp -s "$PACK_DIR/duty_cycle.py" "$CFG/duty_
 fi
 cp -f "$PACK_DIR/duty_cycle.py" "$CFG/duty_cycle.py"
 echo "Duty-cycle limiter -> $CFG/duty_cycle.py"
+
+# tip_change.py: tip-change consumable-life reset prompts (imported by qtplasmac_custom.py).
+if [ -f "$CFG/tip_change.py" ] && ! cmp -s "$PACK_DIR/tip_change.py" "$CFG/tip_change.py"; then
+    backup "$CFG/tip_change.py"
+fi
+cp -f "$PACK_DIR/tip_change.py" "$CFG/tip_change.py"
+echo "Tip-change reset prompts -> $CFG/tip_change.py"
 
 # arcrunner_postgui.hal: always loaded (safe without the gamepad).
 if [ -f "$CFG/arcrunner_postgui.hal" ] && ! cmp -s "$PACK_DIR/arcrunner_postgui.hal" "$CFG/arcrunner_postgui.hal"; then
@@ -804,6 +811,7 @@ echo "  - user buttons 1-16 (8 rows of 2) incl. TORCH MODE / LASER MODE (slot 14
 echo "  - UNITS MM / UNITS INCH button in the DRO top bar (between WCS and CAMERA)"
 echo "  - dynamic button labels -> $CFG/qtplasmac_custom.py, $CFG/user_periodic.py"
 echo "  - plasma duty-cycle limiter -> $CFG/duty_cycle.py (status bar readout + rolling 10-min history)"
+echo "  - tip-change reset prompts -> $CFG/tip_change.py (after CHANGE TIP, and at CYCLE START)"
 echo "  - mode latch + units watcher + duty-cycle HAL gate -> $CFG/arcrunner_postgui.hal (loaded by POSTGUI_HALFILE)"
 echo
 echo "Launch QtPlasmaC with:"

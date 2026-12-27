@@ -614,3 +614,24 @@ except Exception as _ar_duty_err:
     except Exception:
         pass
 # ---- end ArcRunner plasma duty-cycle limiter ----
+
+# ---- ArcRunner tip-change reset prompts ----
+# Loads TipChangeController from tip_change.py. It offers to reset the
+# consumable-life STATISTICS totals after CHANGE TIP and at CYCLE START.
+# user_periodic.py calls self.arcrunnerTipChange.tick() every ~100 ms, which
+# also reconnects the CYCLE START button to the wrapped run_clicked().
+try:
+    import os as _ar_tip_os
+    import sys as _ar_tip_sys
+    _ar_tip_dir = getattr(self.PATHS, 'CONFIGPATH', '') or _ar_tip_os.getcwd()
+    if _ar_tip_dir and _ar_tip_dir not in _ar_tip_sys.path:
+        _ar_tip_sys.path.insert(0, _ar_tip_dir)
+    import tip_change as _ar_tip_mod
+    self.arcrunnerTipChange = _ar_tip_mod.TipChangeController(self, hal, STATUS, linuxcnc, ACTION)
+except Exception as _ar_tip_err:
+    self.arcrunnerTipChange = None
+    try:
+        STATUS.emit('update-machine-log', 'Tip-change prompt init error: {}'.format(_ar_tip_err), 'TIME')
+    except Exception:
+        pass
+# ---- end ArcRunner tip-change reset prompts ----

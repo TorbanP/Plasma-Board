@@ -785,3 +785,11 @@ try:
 except Exception:
     pass
 # ---- end ArcRunner plasma duty-cycle limiter ----
+
+# ---- ArcRunner tip-change reset prompts ----
+try:
+    if getattr(self, 'arcrunnerTipChange', None) is not None:
+        self.arcrunnerTipChange.tick()
+except Exception:
+    pass
+# ---- end ArcRunner tip-change reset prompts ----
