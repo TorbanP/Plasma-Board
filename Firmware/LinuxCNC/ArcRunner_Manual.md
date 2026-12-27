@@ -332,7 +332,7 @@ The unused **`OHMIC PROBE`** checkbox is hidden by `torban.ca` styling, because 
 
 #### 4.1.5 BUTTONS Panel: EDIT, MDI and the User Buttons
 
-![Preview Controls, BUTTONS Panel in TORCH MODE and in LASER MODE, and the SENSOR, THC and JOGGING Panels](qtplasmac-ui/v22/panel_buttons_jogging_v22.png)
+![Preview Controls, BUTTONS Panel, and the SENSOR, THC and JOGGING Panels in TORCH MODE](qtplasmac-ui/v22/panel_buttons_jogging_v22.png)
 
 **`EDIT`** opens the G-code editor for the loaded program. **`MDI`** opens Manual Data Input: an entry box and the MDI history appear over the G-code listing so you can type a command. While MDI is open the button reads **`MDI CLOSE`**.
 
