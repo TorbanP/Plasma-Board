@@ -52,3 +52,12 @@ net arcrunner-laser-mode   arcrunner.mode.out => motion.digital-in-00 arcrunner.
 # -Wn dro_units waits until the watcher reports ready, and gives it a name.
 # The watcher records the button state at startup and does not change units then.
 loadusr -Wn dro_units python3 dro_units.py --watch
+
+# --- 4. Saved laser offset -> motion analog inputs -------------------------
+# qtplasmac_custom.py publishes the saved [LASER_OFFSET] in millimetres on
+# qtplasmac.laser_offset_x and qtplasmac.laser_offset_y.
+# motion.analog-in-00 and motion.analog-in-01 are unused (num_aio is 4).
+# The gamepad subroutines read them with M66 E0 L0 and M66 E1 L0.
+# motion.digital-in-00 stays the Torch/Laser mode latch.
+net arcrunner-laser-offset-x  qtplasmac.laser_offset_x => motion.analog-in-00
+net arcrunner-laser-offset-y  qtplasmac.laser_offset_y => motion.analog-in-01

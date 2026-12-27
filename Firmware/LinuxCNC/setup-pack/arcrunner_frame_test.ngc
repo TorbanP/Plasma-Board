@@ -1,0 +1,71 @@
+(ArcRunner frame test: L with a hole, a triangle, and a parabola of short segments)
+G21 G90 G40
+M190 P0
+M66 P3 L3 Q1
+F#<_hal[plasmac.cut-feed-rate]>
+
+(Part 1: L shape. Hole is cut before the outer contour.)
+G0 X30 Y20
+M3 $0 S1
+G3 X30 Y20 I-6 J0
+M5 $0
+G0 X10 Y10
+M3 $0 S1
+G1 X70 Y10
+G1 X70 Y32
+G1 X38 Y32
+G1 X38 Y80
+G1 X10 Y80
+G1 X10 Y10
+M5 $0
+
+(Rapid detour outside the expected outer hull, then to the triangle)
+G0 X0 Y130
+G0 X95 Y18
+
+(Part 2: triangle, separated from the L)
+M3 $0 S1
+G1 X125 Y18
+G1 X110 Y55
+G1 X95 Y18
+M5 $0
+
+(Rapid detour outside the hull, then to the parabola)
+G0 X200 Y140
+G0 X145 Y40
+
+(Part 3: parabola drawn as short line segments. Curve is the top of the outer hull.)
+M3 $0 S1
+G1 X147.500 Y49.643
+G1 X150.000 Y58.571
+G1 X152.500 Y66.786
+G1 X155.000 Y74.286
+G1 X157.500 Y81.071
+G1 X160.000 Y87.143
+G1 X162.500 Y92.500
+G1 X165.000 Y97.143
+G1 X167.500 Y101.071
+G1 X170.000 Y104.286
+G1 X172.500 Y106.786
+G1 X175.000 Y108.571
+G1 X177.500 Y109.643
+G1 X180.000 Y110.000
+G1 X182.500 Y109.643
+G1 X185.000 Y108.571
+G1 X187.500 Y106.786
+G1 X190.000 Y104.286
+G1 X192.500 Y101.071
+G1 X195.000 Y97.143
+G1 X197.500 Y92.500
+G1 X200.000 Y87.143
+G1 X202.500 Y81.071
+G1 X205.000 Y74.286
+G1 X207.500 Y66.786
+G1 X210.000 Y58.571
+G1 X212.500 Y49.643
+G1 X215.000 Y40.000
+G1 X145 Y40
+M5 $0
+
+G0 X0 Y0
+M2

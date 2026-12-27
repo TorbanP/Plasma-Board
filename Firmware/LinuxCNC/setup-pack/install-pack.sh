@@ -149,6 +149,8 @@ cp -f "$PACK_DIR/window_ctl.py" "$CFG/window_ctl.py"
 chmod +x "$CFG/window_ctl.py"
 cp -f "$PACK_DIR/open_manual.py" "$CFG/open_manual.py"
 chmod +x "$CFG/open_manual.py"
+cp -f "$PACK_DIR/band_frame.py" "$CFG/band_frame.py"
+chmod +x "$CFG/band_frame.py"
 if [ -f "$PACK_DIR/ArcRunner_Manual.pdf" ]; then
     cp -f "$PACK_DIR/ArcRunner_Manual.pdf" "$CFG/ArcRunner_Manual.pdf"
 elif [ -f "$PACK_DIR/../ArcRunner_Manual.pdf" ]; then
@@ -253,7 +255,7 @@ set_opt("GUI_OPTIONS", "Custom style", "None")
 
 # Non-zero laser offset makes the LASER button appear in the DRO panel. Sample value until calibrated.
 set_opt("LASER_OFFSET", "X axis", "0.0")
-set_opt("LASER_OFFSET", "Y axis", "50.0")
+set_opt("LASER_OFFSET", "Y axis", "-50.0")
 
 # Compute safe PARK coordinates 5 mm inside [AXIS_Z]/[AXIS_Y] MAX_LIMIT (works on both sim and 4x4 table).
 z_max = read_ini_float(ini_path, "AXIS_Z", "MAX_LIMIT")
@@ -286,11 +288,17 @@ def keep_renamed(old_names, new_name, fallback_code):
             return (new_name, hit[1])
     return (new_name, fallback_code)
 
-# Clean paired 2-column layout: 8 rows of 2 below EDIT / MDI (Dec 27, 2026, CP-24).
+# Clean paired 2-column layout: 8 rows of 2 below EDIT / MDI (Dec 27, 2026).
 # LASER HEIGHT was removed (a leftover from the angled-laser idea), and
 # UNITS MM / UNITS INCH moved to the DRO top bar, where user_periodic.py adds
-# its own button between WCS and CAMERA. Slots 17-20 are left empty and hidden,
-# and user_periodic.py lets the remaining rows grow taller to fill the panel.
+# its own button between WCS and CAMERA.
+# CP-25: GOTO HOME moved to the DRO top bar next to HOME ALL. It stays a real
+# user button in slot 17, and user_periodic.py moves that button widget into the
+# DRO bar, so QtPlasmaC still runs its G-code and applies its enable rules.
+# FRAME was renamed BOX FRAME (stock rectangle) and BAND FRAME was added beside
+# it (rubber-band outline, handled by qtplasmac_custom.py). CHANGE TIP moved
+# next to SAFE PARK. Slots 18-20 are left empty and hidden, and user_periodic.py
+# lets the remaining rows grow taller to fill the panel.
 layout = [
     # Row 1
     ("FULL\\SCREEN", "%./window_ctl.py fullscreen"),
@@ -301,11 +309,12 @@ layout = [
     # Row 3
     keep("SINGLE\\CUT", "single-cut"),
     keep("NORMAL\\CUT", "normal-cut"),
-    # Row 4: FRAME was FRAMING, CHANGE TIP was CHANGE CONS (renamed Dec 27, 2026).
-    keep_renamed(["FRAMING"], "FRAME", "framing"),
+    # Row 4: BOX FRAME was FRAME (FRAMING before that). BAND FRAME runs
+    # %./band_frame.py, a no-op; qtplasmac_custom.py does the work on press.
+    keep_renamed(["FRAME", "FRAMING"], "BOX\\FRAME", "framing"),
+    ("BAND\\FRAME", "%./band_frame.py"),
+    # Row 5: CHANGE TIP was CHANGE CONS. SAFE PARK was PARK.
     keep_renamed(["CHANGE\\CONS"], "CHANGE\\TIP", "change-consumables"),
-    # Row 5: SAFE PARK was PARK (renamed Dec 27, 2026).
-    ("GOTO\\HOME", home_code),
     keep_renamed(["PARK"], "SAFE\\PARK", park_code),
     # Row 6
     ("WATER\\UP", "toggle-halpin qtplasmac.ext_out_0"),
@@ -319,6 +328,8 @@ layout = [
     # Row 8
     ("ARC\\MANUAL", "%./open_manual.py"),
     ("QT\\MANUAL", "user-manual"),
+    # Slot 17: GOTO HOME, shown in the DRO top bar next to HOME ALL.
+    keep("GOTO\\HOME", home_code),
 ]
 
 for slot, (name, code) in enumerate(layout, start=1):
@@ -525,6 +536,20 @@ for s in goto_torch goto_laser zero_x zero_y zero_xy; do
     cp -f "$PACK_DIR/subroutines/$s.ngc" "$SUB_DST/$s.ngc"
 done
 echo "Gamepad subroutines -> $SUB_DST"
+
+# Sample framing program: two parts, a hole, and a parabola. It selects material 0
+# and uses that material's cut feed rate, so QtPlasmaC does not warn about F2000.
+if [ ! -f "$PACK_DIR/arcrunner_frame_test.ngc" ]; then
+    echo "Missing $PACK_DIR/arcrunner_frame_test.ngc"
+    exit 1
+fi
+NC_DST="$HOME/linuxcnc/nc_files"
+mkdir -p "$NC_DST"
+if [ -f "$NC_DST/arcrunner_frame_test.ngc" ] && ! cmp -s "$PACK_DIR/arcrunner_frame_test.ngc" "$NC_DST/arcrunner_frame_test.ngc"; then
+    backup "$NC_DST/arcrunner_frame_test.ngc"
+fi
+cp -f "$PACK_DIR/arcrunner_frame_test.ngc" "$NC_DST/arcrunner_frame_test.ngc"
+echo "Frame test program -> $NC_DST/arcrunner_frame_test.ngc"
 
 # Gamepad HAL template: copied next to the INI, but NOT enabled (see note at the end).
 if [ ! -f "$PACK_DIR/gamepad_postgui.hal" ]; then
@@ -756,7 +781,7 @@ echo
 echo "Done. Installed:"
 echo "  - fonts: IBM Plex Sans, IBM Plex Mono, Oxanium -> $FONT_DST"
 echo "  - material table -> $MATERIAL"
-echo "  - torban.ca colors, laser offset 0.0 / +50.0, user buttons -> $PREFS"
+echo "  - torban.ca colors, laser offset 0.0 / -50.0, user buttons -> $PREFS"
 echo "  - fonts stylesheet -> $CFG/qtplasmac_custom.qss"
 echo "  - MM / INCH helper -> $CFG/dro_units.py"
 echo "  - FULL SCREEN / EXIT helper -> $CFG/window_ctl.py"

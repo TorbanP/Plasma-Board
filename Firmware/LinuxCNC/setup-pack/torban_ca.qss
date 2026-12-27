@@ -223,3 +223,103 @@ QComboBox#jogincrements:disabled QLineEdit {
     border: 2px solid #2A4034;
     background-color: #0A0F0D;
 }
+
+/* ArcRunner larger top bars (CP-25).
+   The MATERIAL bar, the MACHINE / ARC titles and CLEAR / OPEN / RELOAD were
+   locked to about 16 px. They are about 44 px here, with a larger font.
+   The material selector is styled like the CONTINUOUS dropdown: dark fill,
+   green border, rounded corners, and a visible drop-down arrow.
+   Heights of the widgets themselves are also set in user_periodic.py, because
+   qtplasmac.ui locks several of them to 16 px. */
+#material_label, #velocity_label, #velocity_show,
+#machine_label, #arc_label,
+#file_clear, #file_open, #file_reload {
+    font-size: 13pt;
+    font-weight: 600;
+}
+
+QComboBox#material_selector {
+    color: #00FF66;
+    background-color: #0A0F0D;
+    border: 2px solid #00FF66;
+    border-radius: 8px;
+    font-family: "Oxanium";
+    font-size: 13pt;
+    font-weight: 600;
+    height: 38px;
+    padding-left: 10px;
+    padding-right: 28px;
+}
+
+QComboBox#material_selector:hover, QComboBox#material_selector:on {
+    background-color: #0F2A1A;
+    border: 2px solid #66FFA6;
+    color: #66FFA6;
+}
+
+QComboBox#material_selector::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: center right;
+    width: 30px;
+    border: none;
+    border-left: 1px solid #00FF66;
+}
+
+QComboBox#material_selector::down-arrow {
+    image: none;
+    width: 0px;
+    height: 0px;
+    border-left: 7px solid transparent;
+    border-right: 7px solid transparent;
+    border-top: 9px solid #00FF66;
+}
+
+QComboBox#material_selector QAbstractItemView {
+    color: #00FF66;
+    background-color: #0A0F0D;
+    border: 2px solid #00FF66;
+    font-size: 13pt;
+    padding: 4px;
+    outline: none;
+}
+
+QComboBox#material_selector QAbstractItemView::item {
+    min-height: 42px;
+    padding-left: 10px;
+}
+
+/* CONTROL and THC enable boxes: larger touch targets (was 22 px). */
+#torch_enable::indicator,
+#cornerlock_enable::indicator,
+#voidlock_enable::indicator,
+#use_auto_volts::indicator,
+#ohmic_probe_enable::indicator,
+#mesh_enable::indicator,
+#ignore_arc_ok::indicator,
+#pmx485_enable::indicator,
+#thc_auto::indicator,
+#thc_enable::indicator {
+    width: 36px;
+    height: 36px;
+    border-radius: 6px;
+}
+
+/* ArcRunner wider material dropdown scrollbar (about 28 px, easy to grab). */
+QComboBox#material_selector QAbstractItemView QScrollBar:vertical {
+    background: #0b140d;
+    border: 0px;
+    border-radius: 4px;
+    margin: 0px;
+    width: 28px;
+}
+QComboBox#material_selector QAbstractItemView QScrollBar::handle:vertical {
+    background: #5cff8d;
+    border: 2px solid #5cff8d;
+    border-radius: 6px;
+    margin: 3px;
+    min-height: 48px;
+}
+QComboBox#material_selector QAbstractItemView QScrollBar::add-line:vertical,
+QComboBox#material_selector QAbstractItemView QScrollBar::sub-line:vertical {
+    height: 0px;
+}

@@ -1,5 +1,5 @@
 # ArcRunner — CNC Plasma Table Manual
-**Version 2.1 (2026-12-27) — ArcRunner 4'×4' CNC Plasma Table (Hypertherm Powermax 45XP) — Torban Peterson**
+**Version 2.2 (2026-12-27) — ArcRunner 4'×4' CNC Plasma Table (Hypertherm Powermax 45XP) — Torban Peterson**
 *Controller: Lenovo ThinkCentre M720q • Motion: Mesa 7I76E Rev B + THCAD-10 • Drives: 4× Teknic ClearPath-SD • Plasma: Hypertherm Powermax 45XP*
 
 ---
@@ -71,6 +71,7 @@
 | **v1.9** | 2026-12-26 | Added Appendix E: Wireless Gamepad / Xbox-Style Controller Jogging — 2.4 GHz dongle vs. Bluetooth, safety-first dead-man button map (`LB` slow / `RB` fast, left stick X/Y, right stick Z, `LB + X` / `LB + Y` / `LB + Start` laser-offset zero, `LB + A` torch on `(0, 0)`, `LB + B` laser on `(0, 0)`, `Back` pause, no Cycle Start), modal **Torch Mode** (`LB + A`) / **Laser Mode** (`LB + B`) zeroing remembered by a HAL `flipflop`, safe-Z lift (`G53 G0 Z-10 mm`) before each shuttle move, five small `.ngc` subroutines, laser-offset sign explanation with the Sharpie `+` trust test, and explained `udev`, `.ini` `[HALUI]` `MDI_COMMAND` 00–04, and `custom_postgui.hal` setup; noted that `torban_ca.qss` sets a `44px` minimum height on the bottom navigation tabs (`QTabBar::tab`) for easier touchscreen tapping, and that QtPlasmaC's directional jog arrows are fixed-size image assets (hence a handheld controller or wired MPG for frequent jogging). Appendix E is printed before Appendix D so the three wiring diagrams stay the last pages. |
 | **v1.10** | 2026-12-27 | Added Appendix F: Future Rotary Pipe Cutter (A-Axis) — overhang-mounted removable chuck (6"+ pipe), reserved `STEPGEN4` (`TB3-2`–`TB3-5`), `OUT6` (`TB6-23`), and `IN11` (`TB6-12`), optional cabinet bulkhead pre-wiring with the shielded Cat7 telco-pair colors, the two-desktop-icon `ArcRunner` / `ArcRunner Rotary` launcher workflow with explained `[KINS]`, `[TRAJ]`, `[AXIS_A]`, `[JOINT_4]` and `.desktop` snippets, and the LightBurn Rotary workflow; marked those Section 2 `TB3`/`TB6` rows as Optional / Reserved (still unused spares, so the Appendix D diagrams stay accurate). Appendix F is printed before Appendix D so the wiring diagrams stay the last pages. New pagination: every numbered section and every appendix now starts at the top of a new page, and subsection headings are kept with the text that follows them. |
 | **v2.0** | 2026-12-27 | Major Operator-First restructure (Daily Operation, Interface Walkthrough, Cut Charts & Troubleshooting moved to Part I; Wiring, ClearPath, OS/LinuxCNC Install & Commissioning in Part II; Appendices cleanly lettered A→F with Physical Wiring Diagrams last as Appendix F; every major section starts on a fresh page). Section and appendix numbers in the earlier rows of this table are the numbers used at the time of that revision. |
+| **v2.2** | 2026-12-27 | Corrected the sample `[LASER_OFFSET]` to `X 0.0`, `Y -50.0 mm`. A laser mounted `50 mm` in `+Y` from the torch is stored as `Y = -50.0`, because QtPlasmaC stores the machine move that brings the laser over the torch spot. Updated the matching examples in Section 2.2, the DRO table, Appendix A.3, Appendix A.4, and the checklist. The gamepad laser subroutines now read the saved `[LASER_OFFSET]` instead of hardcoded numbers. |
 | **v2.1** | 2026-12-27 | Added water table geometry, displacement, fill-volume and water-weight tables: the measured 4'×4' pan (Section 1) plus a 5'×10' area-scaled estimate, with connecting-hose and sub-tank evaporation-reserve notes, and a quick-reference table in Appendix D. Synced Section 4, Section 11.2 and Appendix A with the current `setup-pack/`: dynamic-label **`UNITS MM`** / **`UNITS INCH`** (slot 14) and **`TORCH MODE`** / **`LASER MODE`** (slot 18) toggle buttons, the shared Torch/Laser mode latch in `arcrunner_postgui.hal`, `gamepad_postgui.hal` loading after it, and the 64×64 px phosphor-green touch jog buttons. |
 
 ---
@@ -154,18 +155,18 @@ Your always-on 5 V crosshair laser (powered from the 5 V Logic PSU via a `0.5–
 - **Height-independent accuracy:** A vertical beam lands on the same `X/Y` spot on thin sheet and thick plate alike, so there is **no required calibration height** and no need to move Z to a fixed height before aiming.
 - **Less spatter on the lens:** Mounting the laser higher, inside a short sleeve, keeps pierce spatter and smoke away from the lens.
 
-**Example offset:** `X = 0.0 mm`, `Y = +50.0 mm` — the laser sits `50 mm` behind the torch, centered on X. Because the laser sits **behind** the torch, putting the **laser dot** on a point near the front edge (e.g., `(0, 0)`) would require the torch to move to `Y = -50`, outside the soft limits. That leaves a **`50 mm` margin along the front edge** where the laser dot cannot be placed on the sheet. If you press **`LASER`** there, LinuxCNC's soft limits catch it cleanly and show a boundary warning **without moving the motors**. In practice, keep the sheet (or the alignment point) at least `50 mm` in from that edge. *(The simulator setup pack ships a sample `X 25.0 / Y -25.0` so the `LASER` button appears; replace it with your calibrated values.)*
+**Example offset:** `X = 0.0 mm`, `Y = -50.0 mm` — the laser sits `50 mm` in `+Y` from the torch, centered on X. QtPlasmaC stores `[LASER_OFFSET]` as the machine move that brings the **laser** over the spot where the **torch** is, so the stored sign is opposite the direction from the torch to the laser. A laser mounted `50 mm` in `+Y` from the torch is therefore stored as `Y = -50.0`. Because the laser sits toward `+Y` from the torch, putting the **laser dot** on a point near the front edge (low `Y`, e.g. `(0, 0)`) requires the torch to move `50 mm` further toward `-Y`, which can be outside the soft limits. That leaves a **`50 mm` margin along the front edge** where the laser dot cannot be placed on the sheet. If you press **`LASER`** there, LinuxCNC's soft limits catch it cleanly and show a boundary warning **without moving the motors**. In practice, keep the sheet (or the alignment point) at least `50 mm` in from that edge. *(The simulator setup pack ships a sample `X 0.0 / Y -50.0` so the `LASER` button appears; replace it with your calibrated values.)*
 
 **One-Pierce Offset Calibration (`SETTINGS → SET OFFSETS`):**
 1. Place flat scrap steel on the slats and jog so the **torch** is over a clear spot.
 2. Fire a brief **Torch Pulse** to pierce a tiny dot, then press **`X0Y0`** (work zero = torch center at the dot).
 3. Jog X/Y until the **laser crosshair** is centered on the pierced dot.
-4. Open **`SETTINGS → SET OFFSETS`** and capture/save the laser offset. QtPlasmaC stores the `X / Y` distance from the torch to the laser in `<machine>.prefs` under `[LASER_OFFSET]`. With the example mounting this reads about `X 0.0`, `Y +50.0` (mm).
+4. Open **`SETTINGS → SET OFFSETS`** and capture/save the laser offset. QtPlasmaC stores the `X / Y` distance from the torch to the laser in `<machine>.prefs` under `[LASER_OFFSET]`. With the example mounting this reads about `X 0.0`, `Y -50.0` (mm).
 5. As soon as non-zero `[LASER_OFFSET]` values are saved, the **`LASER`** button appears in the `DRO` panel on `MAIN`.
 
 **Daily use:** Jog until the laser crosshair sits on your corner, edge, or mark → tap **`LASER`**. QtPlasmaC moves the torch by the stored offset so the torch is now over that point; then set `X0 Y0` or your alignment points. Z height does not matter.
 
-> **`LASER` says "out of boundary"?** The offset move would drive an axis past its soft limit — typically because the laser dot is within `50 mm` of the front edge when the offset is `Y = +50`. LinuxCNC refuses the move and shows the warning without moving the motors. Move the alignment point at least `50 mm` in from that edge (or slide the sheet in), and make sure the machine is homed.
+> **`LASER` says "out of boundary"?** The offset move would drive an axis past its soft limit — typically because the laser dot is within `50 mm` of the front edge when the offset is `Y = -50`. LinuxCNC refuses the move and shows the warning without moving the motors. Move the alignment point at least `50 mm` in from that edge (or slide the sheet in), and make sure the machine is homed.
 
 **`LASER HEIGHT` button:** With the vertical mount, `LASER HEIGHT` is **not required** for alignment. It simply moves Z to machine `Z 75 mm` and remains handy as a convenient Z-retract preset. It is only needed for alignment if you choose an **angled** laser mount, where the beam meets the torch line at one fixed height — in that case, always aim with Z at that same height (`75 mm` / `3.0 in`) above the plate, because an angled beam shifts sideways as Z changes.
 
@@ -261,7 +262,7 @@ QtPlasmaC is a **complete, turnkey plasma-cutting interface** shipped right insi
 | Screen Zone | Controls & What You Use It For |
 |---|---|
 | **Top Status Bar** | **`E-STOP`** (`F1`), **`POWER`** (`F2` — triggers sequential `Z → X → Y1+Y2` ClearPath homing on first enable), **`HOME ALL`** (switches into World Mode at `G53 X0 Y0 Z0`), plus live status/fault banners. |
-| **`DRO` & Work Coordinates** | Live `X / Y / Z` position readout with **`HOME`** (left) and **`0`** work-zero (right) buttons per axis, **`X0Y0`**, and **`LASER`** touch-off. **`LASER`** appears only once non-zero **`[LASER_OFFSET]`** `X`/`Y` values are saved (Section 2.2). Keep the laser dot at least the offset amount (e.g., `50 mm` for `Y = +50`) in from the front edge before pressing **`LASER`** — otherwise the offset move would go outside the soft limits, and LinuxCNC shows an out-of-boundary warning without moving the motors. There is no stock mm/inch toggle here; use the **`UNITS MM`** / **`UNITS INCH`** User Button (slot 14). |
+| **`DRO` & Work Coordinates** | Live `X / Y / Z` position readout with **`HOME`** (left) and **`0`** work-zero (right) buttons per axis, **`X0Y0`**, and **`LASER`** touch-off. **`LASER`** appears only once non-zero **`[LASER_OFFSET]`** `X`/`Y` values are saved (Section 2.2). Keep the laser dot at least the offset amount (e.g., `50 mm` for `Y = -50`) in from the front edge before pressing **`LASER`** — otherwise the offset move would go outside the soft limits, and LinuxCNC shows an out-of-boundary warning without moving the motors. There is no stock mm/inch toggle here; use the **`UNITS MM`** / **`UNITS INCH`** User Button (slot 14). |
 | **`JOGGING` Panel** | Touch-friendly **`X± / Y± / Z±`** buttons. `setup-pack/` upgrades the six jog arrows to crisp **64×64 px phosphor-green touch buttons** with bold directional arrows and axis labels, and a bright pressed state. **Continuous vs. Step Increment** selector (`0.1 mm` / `1 mm` / `10 mm` or inch equivalents), and **Jog Speed** slider (`FAST` / `SLOW`). |
 | **`PREVIEW` Window** | Live 2D/3D toolpath plot showing the loaded `.ngc` file, real-time torch crosshair position, and **Pan / Zoom / Top-View / Clear-Backplot** buttons. |
 | **`CONTROL` / Job Bar** | **`OPEN`** (loads `.ngc` from `~/linuxcnc/nc_files`), **`CYCLE START`**, **`PAUSE`**, **`STOP`**, **`RUN FROM LINE`**, **`SINGLE CUT`** (straight line cut for trimming plate), and **`FRAME` / Dry-Run** (traces the job bounding box with torch off to verify sheet fit). |
@@ -1125,7 +1126,7 @@ A wireless gamepad is an easy way to jog the ArcRunner from the table instead of
 
 **Safe Z before every shuttle move:** A plain `G0 X Y` leaves Z where it is, so a nozzle resting on the plate would drag across it. Both shuttle subroutines first move Z to **machine `Z -10 mm`** (`-0.394 in`), 10 mm below the top hardstop, and only then move X/Y. Because that height is an absolute machine position (`G53`), repeated presses always return to the same height and never climb or dig in. To eyeball a mark up close, nudge Z down with the right stick once the head is parked.
 
-**Soft limits:** If a shuttle move would go outside the machine travel — for example `LB + A` to a work origin that was set under the laser within `50 mm` of the front edge — LinuxCNC's soft limits block the move **before** anything moves and show a limit message. Nothing crashes. With the laser behind the torch (Section 2.2), putting the laser on a point near the front edge leaves the torch `50 mm` further back, inside the bed; the torch itself would have to go to that point, which is the move the soft limit can refuse. Keeping the sheet (or alignment point) at least the offset distance in from that edge avoids the message.
+**Soft limits:** If a shuttle move would go outside the machine travel — for example `LB + A` to a work origin that was set under the laser within `50 mm` of the front edge — LinuxCNC's soft limits block the move **before** anything moves and show a limit message. Nothing crashes. With the laser `50 mm` in `+Y` from the torch (Section 2.2), putting the laser on a point near the front edge requires the torch to move `50 mm` further toward `-Y`, which is the move the soft limit can refuse. Keeping the sheet (or alignment point) at least the offset distance in from that edge avoids the message.
 
 ### A.3 How Laser-Offset Zeroing Works (and the Trust Test)
 
@@ -1133,16 +1134,16 @@ A wireless gamepad is an easy way to jog the ArcRunner from the table instead of
 
 **Sign — use the saved offset as-is, not negated.** When QtPlasmaC's own `LASER` button sets the origin, it runs `G10 L20 P0 X<laser offset X> Y<laser offset Y>` with the values stored in `[LASER_OFFSET]`. The Laser Mode subroutines do exactly the same thing, so they agree with the touchscreen.
 
-**Worked example** (Section 2.2): `[LASER_OFFSET]` `X = 0.0 mm`, `Y = +50.0 mm` — the laser sits `50 mm` **behind** the torch (toward the front of the table, `Y−`).
-1. In Laser Mode, you jog until the **laser crosshair** is on the plate corner. The **torch nozzle** is then `50 mm` further back, at `Y = +50.0 mm` relative to that corner.
-2. `LB + Start` runs `G10 L20 P0 X0.0 Y50.0`, which tells LinuxCNC *"the torch is currently at `(0, +50.0)`"*. That places **`(0, 0)` right under the laser crosshair**.
+**Worked example** (Section 2.2): `[LASER_OFFSET]` `X = 0.0 mm`, `Y = -50.0 mm` — the laser sits `50 mm` in `+Y` from the torch. The stored value is the move that brings the laser over the torch spot, so it is negative.
+1. In Laser Mode, you jog until the **laser crosshair** is on the plate corner. The **torch nozzle** is then `50 mm` toward `-Y`, at `Y = -50.0 mm` relative to that corner.
+2. `LB + Start` runs `G10 L20 P0 X0.0 Y-50.0`, which tells LinuxCNC *"the torch is currently at `(0, -50.0)`"*. That places **`(0, 0)` right under the laser crosshair**.
 3. `LB + A` then lifts Z and drives the torch forward onto the corner (and switches to Torch Mode); `LB + B` lifts Z and drives the laser back over it (and switches to Laser Mode).
 
-If your laser is mounted on the other side, your saved `Y` offset will be negative, and the same rule still holds: copy the saved signed values straight in.
+If your laser is mounted on the other side, your saved `Y` offset will be positive, and the same rule still holds: copy the saved signed values straight in.
 
 **60-Second Calibration & Sharpie `+` Trust Test:**
 1. **Calibrate:** Put scrap on the slats and fire one quick `TORCH PULSE` to make a tiny dimple. Do not move X or Y. Press `X0Y0` so `(0, 0)` is the torch center on the dimple.
-2. Jog X and Y until the **laser crosshair** is centered on that dimple. The DRO now reads the offset; save it with `SETTINGS → SET OFFSETS` (Section 2.2), and copy those signed numbers into the subroutines in A.4.
+2. Jog X and Y until the **laser crosshair** is centered on that dimple. The DRO now reads the offset; save it with `SETTINGS → SET OFFSETS` (Section 2.2). The subroutines in A.4 read that saved offset themselves, so there is nothing to copy into them.
 3. **Trust test:** Draw a Sharpie `+` anywhere on the scrap.
 4. Press `LB + B` to enter **Laser Mode** (message `MODE: LASER`). Jog the **laser crosshair** onto your Sharpie `+` and press `LB + Start` (message `Zeroed X & Y under LASER`).
 5. Press `LB + A` and watch Z lift, then the **torch nozzle** drive over and stop dead-center on your Sharpie `+`. Press `LB + B` to bring the laser back over it. Repeat a couple of times.
@@ -1228,35 +1229,41 @@ MDI_COMMAND = o<goto_laser> call
 (file goto_torch.ngc - LB + A)
 o<goto_torch> sub
 #<u> = [[1 + #<_metric> * 24.4] / 25.4]
-G53 G0 Z[-10 * #<u>]
+G53 G0 Z[[#<_ini[AXIS_Z]MAX_LIMIT> - 5.0] * #<u>]
 G90 G0 X0 Y0
 (MSG, MODE: TORCH - zeroing at nozzle)
 o<goto_torch> endsub
 M2
 ```
 
-*`#<u>` is the unit-safe multiplier: `1` in mm mode, `1/25.4` in inch mode (`#<_metric>` is `1` in `G21` and `0` in `G20`). `G53 G0 Z[-10 * #<u>]` lifts Z to machine `Z -10 mm` before any X/Y motion, so the nozzle never drags across the plate. `G90 G0 X0 Y0` then puts the torch nozzle on work `(0, 0)`. `M2` marks the end of the file.*
+*`#<u>` is the unit-safe multiplier: `1` in mm mode, `1/25.4` in inch mode (`#<_metric>` is `1` in `G21` and `0` in `G20`). `G53 G0 Z[[#<_ini[AXIS_Z]MAX_LIMIT> - 5.0] * #<u>]` lifts Z to 5 mm below the `[AXIS_Z] MAX_LIMIT` before any X/Y motion, so the move stays inside the Z limits on the simulator and on the table, and so the nozzle never drags across the plate. `G90 G0 X0 Y0` then puts the torch nozzle on work `(0, 0)`. `M2` marks the end of the file.*
 
 ```ngc
 (file goto_laser.ngc - LB + B)
 o<goto_laser> sub
 #<u> = [[1 + #<_metric> * 24.4] / 25.4]
-G53 G0 Z[-10 * #<u>]
-G90 G0 X[0.0 * #<u>] Y[50.0 * #<u>]
+G53 G0 Z[[#<_ini[AXIS_Z]MAX_LIMIT> - 5.0] * #<u>]
+M66 E0 L0
+#<offx> = #5399
+M66 E1 L0
+#<offy> = #5399
+G90 G0 X[#<offx> * #<u>] Y[#<offy> * #<u>]
 (MSG, MODE: LASER - zeroing at laser crosshair)
 o<goto_laser> endsub
 M2
 ```
 
-*Same safe Z lift first. The X/Y move sends the **torch** to the saved laser offset, which puts the **laser crosshair** on work `(0, 0)`. **Replace `0.0` (X) and `50.0` (Y) with your saved `[LASER_OFFSET]` values, keeping their signs** (same sign QtPlasmaC uses).*
+*Same safe Z lift first. `M66 E0 L0` and `M66 E1 L0` read the saved `[LASER_OFFSET]` X and Y, in mm, from `motion.analog-in-00` and `motion.analog-in-01`. The X/Y move sends the **torch** to that saved laser offset, which puts the **laser crosshair** on work `(0, 0)`. You do not edit these files when the offset changes: save the new offset with **`SETTINGS → SET OFFSETS`**, and the subroutines use it.*
 
 ```ngc
 (file zero_x.ngc - LB + X)
 o<zero_x> sub
 #<u> = [[1 + #<_metric> * 24.4] / 25.4]
 M66 P0 L0
-o100 if [#5399 EQ 1]
-  G10 L20 P0 X[0.0 * #<u>]
+#<lasermode> = #5399
+o100 if [#<lasermode> EQ 1]
+  M66 E0 L0
+  G10 L20 P0 X[#5399 * #<u>]
   (MSG, Zeroed X under LASER)
 o100 else
   G10 L20 P0 X0
@@ -1271,8 +1278,10 @@ M2
 o<zero_y> sub
 #<u> = [[1 + #<_metric> * 24.4] / 25.4]
 M66 P0 L0
-o100 if [#5399 EQ 1]
-  G10 L20 P0 Y[50.0 * #<u>]
+#<lasermode> = #5399
+o100 if [#<lasermode> EQ 1]
+  M66 E1 L0
+  G10 L20 P0 Y[#5399 * #<u>]
   (MSG, Zeroed Y under LASER)
 o100 else
   G10 L20 P0 Y0
@@ -1287,8 +1296,13 @@ M2
 o<zero_xy> sub
 #<u> = [[1 + #<_metric> * 24.4] / 25.4]
 M66 P0 L0
-o100 if [#5399 EQ 1]
-  G10 L20 P0 X[0.0 * #<u>] Y[50.0 * #<u>]
+#<lasermode> = #5399
+o100 if [#<lasermode> EQ 1]
+  M66 E0 L0
+  #<offx> = #5399
+  M66 E1 L0
+  #<offy> = #5399
+  G10 L20 P0 X[#<offx> * #<u>] Y[#<offy> * #<u>]
   (MSG, Zeroed X & Y under LASER)
 o100 else
   G10 L20 P0 X0 Y0
@@ -1298,7 +1312,7 @@ o<zero_xy> endsub
 M2
 ```
 
-*How the zero files work: `M66 P0 L0` reads digital input 0 immediately (`L0` = no waiting) and stores it in `#5399`. That input is wired in Step 5 to the mode latch, so `#5399` is `1` in Laser Mode and `0` in Torch Mode. In Laser Mode the file runs `G10 L20 P0` with the saved laser offset, putting zero under the laser; in Torch Mode it runs `G10 L20 P0` with `0`, putting zero under the nozzle. **Replace the `0.0` / `50.0` offset values with your saved `[LASER_OFFSET]` values, in mm, keeping their signs.** The `o100` labels only mark the if/else block inside each file.*
+*How the zero files work: `M66 P0 L0` reads digital input 0 immediately (`L0` = no waiting) and stores it in `#5399`. That input is wired in Step 5 to the mode latch, so `#5399` is `1` in Laser Mode and `0` in Torch Mode. In Laser Mode the file runs `G10 L20 P0` with the saved laser offset, putting zero under the laser; in Torch Mode it runs `G10 L20 P0` with `0`, putting zero under the nozzle. In Laser Mode the offset comes from the saved `[LASER_OFFSET]`: `M66 E0 L0` reads X from `motion.analog-in-00` and `M66 E1 L0` reads Y from `motion.analog-in-01`, both in mm. The mode is saved in `#<lasermode>` first, because each `M66` writes `#5399`. **Do not type the offset into these files.** The `o100` labels only mark the if/else block inside each file.*
 
 **Step 5 — Enable `gamepad_postgui.hal`.** `setup-pack/install-pack.sh` already copies the ready-made `gamepad_postgui.hal` into the configuration folder, but leaves it unloaded, because `loadusr -W hal_input` stops LinuxCNC from starting if the controller dongle is not plugged in. It also installs `arcrunner_postgui.hal` and loads it with `POSTGUI_HALFILE = arcrunner_postgui.hal`. To enable the gamepad, close LinuxCNC and, in the `.ini` `[HAL]` section, add `POSTGUI_HALFILE = gamepad_postgui.hal` **after** the existing `POSTGUI_HALFILE` lines, and in particular **after** `POSTGUI_HALFILE = arcrunner_postgui.hal`, because the gamepad file uses the mode latch that `arcrunner_postgui.hal` creates. Check that the controller name in the first block matches your controller (Step 2). The blocks below are the contents of `gamepad_postgui.hal`, for reference. In HAL, a line starting with `#` is a comment.
 
@@ -1639,7 +1653,7 @@ net water-down-valve  <= water-down-or.out        => hm2_7i76e.0.7i76.0.0.output
 - [ ] **M720q Ready:** Debian 13 (Trixie) `PREEMPT-RT` + LinuxCNC 2.9.10 booted, BIOS C-states/SpeedStep disabled, `latency-test` Servo Thread jitter `< 50,000 ns`, `mesaflash --readhmid` passes.
 - [ ] **ClearPath-SD Tuned:** All 4 motors firmware-updated via MSP v2.0.145, set to `1600 steps/rev`, **Hardstop Homing = Upon First Enable Only**, **HLFB = Servo On**, loaded Auto-Tune completed, `.mtr` files backed up.
 - [ ] **Calibration Complete:** Z leadscrew pitch measured & verified (`±0.05 mm` / `±0.002 in`), X/Y tape-measure verified over `1000 mm` (`39.37 in`), THCAD-10 `0V`/`FS` sticker values entered, Float Switch Travel measured with feeler gauge.
-- [ ] **Dry-Run Safety Passed:** E-Stop kills `K_ESTOP`, all 4× ClearPath `Enable−` return, and `K1`; sequential `F2` homing (`Z → X → Y1+Y2`) verified; both crash switches trip Breakaway; vertical 5 V laser `[LASER_OFFSET]` calibrated via `SETTINGS → SET OFFSETS` (example `X 0.0`, `Y +50.0 mm`).
+- [ ] **Dry-Run Safety Passed:** E-Stop kills `K_ESTOP`, all 4× ClearPath `Enable−` return, and `K1`; sequential `F2` homing (`Z → X → Y1+Y2`) verified; both crash switches trip Breakaway; vertical 5 V laser `[LASER_OFFSET]` calibrated via `SETTINGS → SET OFFSETS` (example `X 0.0`, `Y -50.0 mm`).
 - [ ] **Workflow Ready:** Tailscale + Samba `\\plasma-table\nc_files` drop folder tested; LightBurn Custom GCode test square cut cleanly!
 
 ---

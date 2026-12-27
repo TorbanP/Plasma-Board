@@ -7,12 +7,15 @@ o<goto_laser> sub
   o110 else
     #<scale> = [1.0 / 25.4]
   o110 endif
-  (Lift Z to machine Z -10 mm, 10 mm below the top home switch, before any X/Y move)
-  G53 G0 Z[-10.0 * #<scale>]
+  (Lift Z to 5 mm below the AXIS_Z maximum, so the move stays inside the Z limits on the sim and on the table)
+  G53 G0 Z[[#<_ini[AXIS_Z]MAX_LIMIT> - 5.0] * #<scale>]
+  (Read the saved [LASER_OFFSET] in mm from motion.analog-in-00 X and motion.analog-in-01 Y)
+  M66 E0 L0
+  #<offx> = #5399
+  M66 E1 L0
+  #<offy> = #5399
   (Move the torch to the saved laser offset, which puts the laser crosshair on work 0,0)
-  (LASER OFFSET: replace 0.0 = X offset in mm, 50.0 = Y offset in mm)
-  (Use your saved QtPlasmaC LASER_OFFSET values in mm and keep their signs)
-  G90 G0 X[0.0 * #<scale>] Y[50.0 * #<scale>]
+  G90 G0 X[#<offx> * #<scale>] Y[#<offy> * #<scale>]
   (MSG, MODE: LASER - zeroing at laser crosshair)
 o<goto_laser> endsub
 M2

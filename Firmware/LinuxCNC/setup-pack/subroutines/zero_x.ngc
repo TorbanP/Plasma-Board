@@ -8,9 +8,11 @@ o<zero_x> sub
   o110 endif
   (Read the mode latch on motion.digital-in-00: 5399 = 1 Laser Mode, 0 Torch Mode)
   M66 P0 L0
-  o100 if [#5399 EQ 1]
-    (LASER OFFSET: replace 0.0 = X offset in mm, saved LASER_OFFSET X, keep the sign)
-    G10 L20 P0 X[0.0 * #<scale>]
+  #<lasermode> = #5399
+  o100 if [#<lasermode> EQ 1]
+    (Saved [LASER_OFFSET] X in mm, from motion.analog-in-00)
+    M66 E0 L0
+    G10 L20 P0 X[#5399 * #<scale>]
     (MSG, Zeroed X under LASER)
   o100 else
     G10 L20 P0 X0

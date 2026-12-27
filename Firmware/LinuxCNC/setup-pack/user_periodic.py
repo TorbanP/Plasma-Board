@@ -220,7 +220,8 @@ try:
         ('single-cut', 'Quick straight-line cut without loading a G-code file'),
         ('cut-type', 'Return to normal G-code program cutting mode'),
         ('torch-pulse', 'Fire the plasma torch for 0.5 s in place to test arc and air'),
-        ('framing', 'Dry-run the outer bounding box of the loaded part with the torch off'),
+        ('band_frame.py', 'Trace a rubber-band outline (the tightest outline) around the cut paths of the loaded program with the torch off'),
+        ('framing', 'Dry-run the outer bounding box (rectangle) of the loaded part with the torch off'),
         ('change-consumables', 'While paused, move the torch to the front edge to change consumables; press again to return'),
         ('toggle-halpin qtplasmac.ext_out_0', 'Open the sub-tank air valve (OUT4) to raise the water table level'),
         ('toggle-halpin qtplasmac.ext_out_1', 'Open the drain/vent valve (OUT5) to lower the water table level'),
@@ -378,11 +379,12 @@ try:
         def _arcrunner_size_changed(_obj, _self=self):
             for _n in range(1, 17):
                 _self.w['button_{}'.format(_n)].show()
-            for _n in range(17, 21):
+            _self.w['button_17'].show()
+            for _n in range(18, 21):
                 _self.w['button_{}'.format(_n)].hide()
         self.size_changed = _arcrunner_size_changed
         self._arcrunner_btn_size_hooked = True
-    for _n in range(17, 21):
+    for _n in range(18, 21):
         _hb = self.w['button_{}'.format(_n)]
         if not _hb.isHidden():
             _hb.hide()
@@ -422,3 +424,353 @@ try:
 except Exception:
     pass
 # ---- end ArcRunner taller BUTTONS panel ----
+
+
+# ---- ArcRunner GOTO HOME in the DRO top bar ----
+# QtPlasmaC runs user_periodic.py about every 100 ms, inside the screen.
+# GOTO HOME moved out of the BUTTONS panel into the top row of the DRO panel,
+# directly right of HOME ALL. It is still the real user button in slot 17, so
+# QtPlasmaC runs its G-code and enables it only when the machine is on, idle and
+# homed, exactly as before. Once, this block takes button_17 out of the BUTTONS
+# grid and puts it into frame_10's row (WCS, spacer, UNITS MM, spacer, CAMERA,
+# LASER) in front of WCS. It is sized like HOME ALL and copies its font.
+# The taller-buttons block above keeps slot 17 shown.
+# Nothing under /usr/share/qtvcp is modified.
+try:
+    _gh = self.w['button_17']
+    if not getattr(self, '_arcrunner_goto_home_moved', False):
+        _row = self.w['frame_10'].layout()
+        _wcs_i = -1
+        for _i in range(_row.count()):
+            if _row.itemAt(_i).widget() is self.w['wcs_button']:
+                _wcs_i = _i
+                break
+        if _wcs_i >= 0:
+            _grid = self.w['button_grid']
+            _grid.removeWidget(_gh)
+            _gh.setParent(self.w['frame_10'])
+            _ha = self.w['home_all']
+            _gh.setFixedHeight(_ha.height() if _ha.height() >= 30 else 40)
+            _gh.setMinimumWidth(76)
+            _gh.setMaximumWidth(76)
+            _gh.setFont(_ha.font())
+            _row.insertWidget(_wcs_i, _gh)
+            _gh.show()
+            self._arcrunner_goto_home_moved = True
+    if getattr(self, '_arcrunner_goto_home_moved', False) and _gh.isHidden():
+        _gh.show()
+except Exception:
+    pass
+# ---- end ArcRunner GOTO HOME in the DRO top bar ----
+
+# ---- ArcRunner BAND FRAME button ----
+# QtPlasmaC runs user_periodic.py about every 100 ms, inside the screen.
+# Once, connects the BAND FRAME button's pressed signal to the handler in
+# qtplasmac_custom.py, which runs QtPlasmaC's frame_job() with the rubber-band
+# outline. BAND FRAME is enabled exactly when BOX FRAME (the framing button) is
+# enabled: a program is loaded and the machine is on, idle and homed.
+try:
+    _band = getattr(self, 'arcrunnerBand', None)
+    if _band is not None:
+        if _band['slot'] is None:
+            _band['slot'] = self.arcrunnerBandButton()
+        _bn = _band['slot']
+        if _bn is not None:
+            _bb = self.w['button_{}'.format(_bn)]
+            if not _band['hooked']:
+                _bb.pressed.connect(self.arcrunnerBandPressed)
+                _band['hooked'] = True
+            _fb = getattr(self, 'frButton', '')
+            if _fb:
+                _en = bool(self.w[_fb].isEnabled())
+                if _bb.isEnabled() != _en:
+                    _bb.setEnabled(_en)
+except Exception:
+    pass
+# ---- end ArcRunner BAND FRAME button ----
+
+# ---- ArcRunner larger top bars and CONTROL enable boxes ----
+# QtPlasmaC runs user_periodic.py about every 100 ms, inside the screen.
+# The thin green bars across the top (MATERIAL, MACHINE, ARC, CLEAR / OPEN /
+# RELOAD) are locked to about 16 px in qtplasmac.ui, which is hard to hit on a
+# touchscreen. This lifts those locks and sets them to about 44 px.
+# The extra height comes from the preview on the left and from CONTROL on the
+# right. The preview scales with its WIDTH, so a shorter preview keeps the table
+# the same size on screen (there is black margin above and below the table).
+# CONTROL has spare vertical gaps, so its ENABLE boxes can grow too.
+# BUTTONS and JOGGING keep their size: the MACHINE column frame stays 364 px,
+# so a taller MACHINE title only shortens the feed/rapid/jog sliders a little.
+# Colours, borders and the drop-down arrow are in qtplasmac_custom.qss.
+try:
+    if not getattr(self, '_arcrunner_topbars_done', False):
+        _H = 44
+        for _name in ('material_label', 'material_selector', 'velocity_label', 'velocity_show',
+                      'machine_label', 'arc_label', 'file_clear', 'file_open', 'file_reload'):
+            _w = self.w[_name]
+            _w.setMinimumHeight(_H)
+            _w.setMaximumHeight(_H)
+        self.w['frame_22'].setMinimumHeight(_H)
+        self.w['frame_22'].setMaximumHeight(_H + 4)
+        self.w['frame_21'].setMinimumHeight(_H)
+        # ESTOP / POWER are already 40 px; match the 44 px bars.
+        for _name in ('estop', 'power'):
+            self.w[_name].setMinimumHeight(_H)
+            self.w[_name].setMaximumHeight(_H)
+        # Larger labels in CONTROL / SENSOR / THC.
+        for _name in ('torch_enable', 'cornerlock_enable', 'voidlock_enable', 'use_auto_volts',
+                      'ohmic_probe_enable', 'mesh_enable', 'ignore_arc_ok', 'pmx485_enable',
+                      'thc_enable'):
+            try:
+                _cb = self.w[_name]
+                _cb.setMinimumHeight(40)
+            except Exception:
+                pass
+        for _name in ('frame_28', 'frame_29', 'frame_27', 'voidlock_frm', 'frame_30', 'pmx485_frame'):
+            try:
+                self.w[_name].setMinimumHeight(42)
+            except Exception:
+                pass
+        self._arcrunner_topbars_done = True
+except Exception:
+    pass
+# ---- end ArcRunner larger top bars and CONTROL enable boxes ----
+
+# ---- ArcRunner RELOAD width and DRO top-row alignment ----
+# QtPlasmaC runs user_periodic.py about every 100 ms, inside the screen.
+# RELOAD is locked to 60 px wide. With the taller 13 pt top-bar font the word
+# RELOAD is wider than that, so the last letter was cut off. This widens RELOAD
+# to 80 px (OPEN gives up the space). CLEAR stays 60 px; its text already fits.
+#
+# In the DRO top row, frame_10 sits exactly over the coordinate readouts.
+# It holds GOTO HOME, WCS G54, UNITS MM, CAMERA and LASER. Two expanding
+# spacers beside UNITS MM left uneven gaps. This removes those spacers, sets
+# the gap to the same 4 px used between the DRO boxes, and gives the five
+# buttons the same stretch so they share the width equally. Their outer edges
+# stay flush with the left and right edges of the coordinate boxes.
+# HOME ALL stays over the HOME column and the axis-letter column, and X0Y0
+# stays over the zero buttons, so the row lines up with the columns below.
+try:
+    from PyQt5.QtWidgets import QSizePolicy as _QSP2
+    _rel = self.w['file_reload']
+    if _rel.minimumWidth() != 80 or _rel.maximumWidth() != 80:
+        _rel.setMinimumWidth(80)
+        _rel.setMaximumWidth(80)
+    # Keep RELOAD off the right edge of the screen. The top-bar layout had a
+    # 0 px right margin, so the button sat flush against the edge.
+    _rel_lay = _rel.parentWidget().layout() if _rel.parentWidget() is not None else None
+    if _rel_lay is not None:
+        _m = _rel_lay.contentsMargins()
+        if _m.right() != 10:
+            _rel_lay.setContentsMargins(_m.left(), _m.top(), 10, _m.bottom())
+    _row = self.w['frame_10'].layout()
+    if _row is not None:
+        # No gaps between the DRO top-row buttons.
+        if _row.spacing() != -4:
+            _row.setSpacing(-4)
+        if _row.contentsMargins().top() != 0 or _row.contentsMargins().bottom() != 0:
+            _rm = _row.contentsMargins()
+            _row.setContentsMargins(_rm.left(), 0, _rm.right(), 0)
+        for _i in reversed(range(_row.count())):
+            _sp = _row.itemAt(_i).spacerItem()
+            if _sp is not None:
+                _row.takeAt(_i)
+        _btns = [self.w['button_17'], self.w['wcs_button'], getattr(self, '_arcrunner_units_btn', None),
+                 self.w['camera'], self.w['laser']]
+        for _b in _btns:
+            if _b is None:
+                continue
+            if _b.minimumWidth() != 40:
+                _b.setMinimumWidth(40)
+            if _b.maximumWidth() != 16777215:
+                _b.setMaximumWidth(16777215)
+            # Fill the height of the DRO top row so the buttons sit flush with
+            # the coordinate boxes instead of leaving a gap above and below.
+            _rh = self.w['frame_10'].height()
+            if _rh >= 30:
+                if _b.minimumHeight() != _rh:
+                    _b.setMinimumHeight(_rh)
+                if _b.maximumHeight() != _rh:
+                    _b.setMaximumHeight(_rh)
+            _pol = _b.sizePolicy()
+            if _pol.horizontalPolicy() != _QSP2.Expanding:
+                _pol.setHorizontalPolicy(_QSP2.Expanding)
+                _b.setSizePolicy(_pol)
+        for _i in range(_row.count()):
+            if _row.itemAt(_i).widget() is not None and _row.stretch(_i) != 1:
+                _row.setStretch(_i, 1)
+except Exception:
+    pass
+# ---- end ArcRunner RELOAD width and DRO top-row alignment ----
+
+# ---- ArcRunner wider material dropdown scrollbar ----
+# QtPlasmaC runs user_periodic.py about every 100 ms, inside the screen.
+# The scrollbar in the MATERIAL dropdown is the stock narrow bar, hard to grab
+# with a finger. This sets that scrollbar to 28 px wide. The popup is as wide
+# as the material bar, so the material names still fit beside the wider bar.
+# Colours are in qtplasmac_custom.qss and match the other scrollbars.
+try:
+    _mv = self.w['material_selector'].view()
+    _sb = _mv.verticalScrollBar()
+    if _sb.minimumWidth() != 28 or _sb.maximumWidth() != 28:
+        _sb.setMinimumWidth(28)
+        _sb.setMaximumWidth(28)
+        _sb.setFixedWidth(28)
+    # The stock stylesheet sets QScrollBar:vertical { width: 20px }, which wins
+    # over setFixedWidth. A stylesheet on this scrollbar itself overrides that,
+    # so the groove and the handle are both drawn about 28 px wide.
+    if not getattr(self, '_arcrunner_mat_sb_styled', False):
+        _sb.setStyleSheet(
+            'QScrollBar:vertical { width: 28px; background: #0b140d; border: 0px; margin: 0px; }'
+            'QScrollBar::handle:vertical { background: #5cff8d; border: 2px solid #5cff8d;'
+            ' border-radius: 6px; margin: 3px; min-height: 48px; }'
+            'QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }'
+            'QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: #0b140d; }'
+        )
+        self._arcrunner_mat_sb_styled = True
+except Exception:
+    pass
+# ---- end ArcRunner wider material dropdown scrollbar ----
+
+# ---- ArcRunner BOX FRAME / BAND FRAME mode labels ----
+# QtPlasmaC runs user_periodic.py about every 100 ms, inside the screen.
+# BOX FRAME and BAND FRAME follow the shared Torch/Laser mode latch
+# (arcrunner.mode.out, 1 = Laser Mode). A third line on each button says
+# which head will trace: TORCH or LASER. The font is reduced only if needed
+# so the three lines fit in the current button height.
+try:
+    try:
+        _frame_laser = bool(hal.get_value('arcrunner.mode.out'))
+    except Exception:
+        _frame_laser = False
+    _mode_word = 'LASER' if _frame_laser else 'TORCH'
+    try:
+        _fcodes = self.iniButtonCodes
+    except Exception:
+        _fcodes = []
+    for _n in range(1, len(_fcodes)):
+        _c = (_fcodes[_n] or '').lower()
+        if 'band_frame.py' in _c:
+            _want = 'BAND\nFRAME\n' + _mode_word
+            _tip = ('Trace a rubber-band outline around the cut paths of the loaded program '
+                    'with the alignment laser, using the laser X/Y offset. If the laser path '
+                    'would go outside the axis limits, QtPlasmaC offers to trace with the torch instead.'
+                    if _frame_laser else
+                    'Trace a rubber-band outline around the cut paths of the loaded program '
+                    'with the torch, with no laser offset.')
+        elif 'framing' in _c:
+            _want = 'BOX\nFRAME\n' + _mode_word
+            _tip = ('Dry-run the outer bounding box of the loaded part with the alignment laser, '
+                    'using the laser X/Y offset. If the laser path would go outside the axis limits, '
+                    'QtPlasmaC offers to trace with the torch instead.'
+                    if _frame_laser else
+                    'Dry-run the outer bounding box of the loaded part with the torch, with no laser offset.')
+        else:
+            continue
+        _fb = self.w['button_{}'.format(_n)]
+        if _fb.text() != _want:
+            _fb.setText(_want)
+        try:
+            if self.w.chk_tool_tips.isChecked():
+                if _fb.toolTip() != _tip:
+                    _fb.setToolTip(_tip)
+        except Exception:
+            pass
+        if not getattr(_fb, '_arcrunner_three_line_font', False):
+            _f = _fb.font()
+            if _f.pointSize() > 9:
+                _f.setPointSize(9)
+                _fb.setFont(_f)
+            _fb._arcrunner_three_line_font = True
+except Exception:
+    pass
+# ---- end ArcRunner BOX FRAME / BAND FRAME mode labels ----
+
+# ---- ArcRunner laser offset pins ----
+# Copy the saved laser offset onto qtplasmac.laser_offset_x / _y in millimetres.
+# QtPlasmaC keeps self.laserOffsetX/Y in the current program units, so convert
+# from inches when the DRO is in inches (program_units == 1).
+try:
+    _lox = float(self.laserOffsetX)
+    _loy = float(self.laserOffsetY)
+    if STATUS.stat.program_units == 1:
+        _lox *= 25.4
+        _loy *= 25.4
+    self.arcrunnerLaserOffsetXPin.set(_lox)
+    self.arcrunnerLaserOffsetYPin.set(_loy)
+except Exception:
+    pass
+# ---- end ArcRunner laser offset pins ----
+
+
+# ---- ArcRunner laser crosshair in the preview ----
+# Preview only. In LASER MODE, draw a crosshair where the laser actually is.
+# QtPlasmaC stores [LASER_OFFSET] as the machine move that puts the laser on
+# the torch spot, so the laser position is the torch position minus that offset.
+# The torch marker, the G-code, and the offsets are not changed.
+# Hidden in TORCH MODE. Drawn from glcanon's user_plot(), which runs while the
+# preview's view transform is still applied, so zoom, pan, and the existing
+# zoom correction stay in effect. user_plot exceptions are ignored by glcanon,
+# so a drawing error cannot blank the preview.
+try:
+    _gg = self.w['gcodegraphics']
+    if not getattr(self, '_arcrunner_laser_crosshair_hooked', False):
+        def _arcrunner_laser_crosshair(_gg=_gg, _self=self):
+            try:
+                if not bool(hal.get_value('arcrunner.mode.out')):
+                    return
+                from OpenGL import GL
+                _gg.stat.poll()
+                pos = None
+                try:
+                    pos = _gg.lp.last(_gg.get_show_live_plot())
+                except Exception:
+                    pos = None
+                if pos is None:
+                    pos = list(_gg.stat.actual_position)
+                # laserOffsetX/Y are in the current program units.
+                _ox = float(_self.laserOffsetX)
+                _oy = float(_self.laserOffsetY)
+                if _gg.stat.program_units == 1:
+                    _ox *= 25.4
+                    _oy *= 25.4
+                # Preview internal coordinates are inches. Position from the
+                # live plot is in machine units (mm on this metric machine).
+                _lu = (_gg.stat.linear_units or 1) * 25.4
+                _x = (float(pos[0]) - _ox) / _lu
+                _y = (float(pos[1]) - _oy) / _lu
+                _z = float(pos[2]) / _lu
+                # Crosshair size: about 8 mm, in internal inches.
+                _arm = 8.0 / 25.4
+                _gap = 2.0 / 25.4
+                GL.glPushAttrib(GL.GL_ENABLE_BIT | GL.GL_LINE_BIT | GL.GL_CURRENT_BIT | GL.GL_DEPTH_BUFFER_BIT)
+                GL.glDisable(GL.GL_LIGHTING)
+                GL.glDisable(GL.GL_DEPTH_TEST)
+                GL.glLineWidth(2.0)
+                # Bright cyan, distinct from the torch cone.
+                GL.glColor3f(0.0, 1.0, 1.0)
+                GL.glBegin(GL.GL_LINES)
+                GL.glVertex3f(_x - _arm, _y, _z)
+                GL.glVertex3f(_x - _gap, _y, _z)
+                GL.glVertex3f(_x + _gap, _y, _z)
+                GL.glVertex3f(_x + _arm, _y, _z)
+                GL.glVertex3f(_x, _y - _arm, _z)
+                GL.glVertex3f(_x, _y - _gap, _z)
+                GL.glVertex3f(_x, _y + _gap, _z)
+                GL.glVertex3f(_x, _y + _arm, _z)
+                GL.glEnd()
+                GL.glBegin(GL.GL_LINE_LOOP)
+                import math
+                for _i in range(24):
+                    _a = 2.0 * math.pi * _i / 24.0
+                    GL.glVertex3f(_x + _gap * 1.6 * math.cos(_a), _y + _gap * 1.6 * math.sin(_a), _z)
+                GL.glEnd()
+                GL.glPopAttrib()
+            except Exception:
+                pass
+        _gg.user_plot = _arcrunner_laser_crosshair
+        self._arcrunner_laser_crosshair_hooked = True
+    _gg.updateGL()
+except Exception:
+    pass
+# ---- end ArcRunner laser crosshair ----
+

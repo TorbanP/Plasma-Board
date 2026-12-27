@@ -53,3 +53,544 @@ def _arcrunner_invert_pin_state(halpin, _self=self):
 
 self.invert_pin_state = _arcrunner_invert_pin_state
 # ---- end ArcRunner toggle-halpin fix ----
+
+# ---- ArcRunner BAND FRAME ----
+# BAND FRAME traces a rubber-band outline (the convex hull) around the cut paths
+# of the loaded program, instead of the rectangle that BOX FRAME traces.
+#
+# QtPlasmaC 2.9.10 allows only one "framing" user button, so BAND FRAME uses the
+# external code %./band_frame.py (a no-op script). Its press is caught by
+# user_periodic.py, which calls arcrunnerBandPressed. That sets a flag and calls
+# QtPlasmaC's own frame_job(). frame_job() is reused unchanged, so the laser
+# offset, the laser-out-of-bounds fallback to the torch, safe Z, feed, units
+# handling, XY rotation and axis-limit checks all still apply.
+#
+# While that call runs, two things are swapped in:
+#   - bounds_check() still checks the stock rectangle limits, but returns the
+#     hull points (same coordinate frame, same rotation) instead of the 4 box corners.
+#   - ACTION.CALL_MDI() swaps the 4 rectangle sides for G1 moves along the hull.
+# If the hull cannot be built, the stock rectangle is traced and an operator
+# message says so.
+#
+# Where the outline comes from: the loaded program is interpreted again with
+# LinuxCNC's gcode parser (the same one the preview uses), which records every
+# feed move (G1/G2/G3) with the spindle/torch state. Only feed moves made while
+# the torch is on (spindle state 3 or 4, after M3/M4, before M5) are used;
+# rapids and the final return to origin are left out. Arcs are split into short
+# segments. Each arc segment midpoint is moved out onto the arc, and a little
+# past it, so the hull encloses the arc itself.
+# Parser coordinates are absolute machine coordinates in inches, the same frame
+# as the preview extents behind gcodeProps x_zero_rxy / y_zero_rxy, taken at
+# zero rotation. They are unrotated around the work offset like
+# glcanon.unrotate_preview(), converted to the GUI units, then laser offset and
+# XY rotation are applied exactly as bounds_check() and rotate_frame() do.
+#
+# Note: QtPlasmaC runs this file with exec() inside a function, so functions
+# defined here cannot see other names defined here. Every helper is stored on
+# self and called through self.
+import math as _ar_math
+
+self.arcrunnerBand = {'active': False, 'points': None, 'queue': [], 'slot': None, 'hooked': False,
+                      'started': False, 'g1left': 0}
+self.arcrunnerMath = _ar_math
+
+
+def _ar_band_button(_self=self):
+    """Slot number of the BAND FRAME button, found by its code."""
+    try:
+        codes = _self.iniButtonCodes
+    except Exception:
+        return None
+    for n in range(1, len(codes)):
+        if 'band_frame.py' in (codes[n] or '').lower():
+            return n
+    return None
+
+
+def _ar_parse_program(path, ini_path, _self=self):
+    """Interpret the program with the preview parser; return canon or raise."""
+    import gcode
+    import linuxcnc
+    import os
+    import shutil
+    import tempfile
+    from rs274 import glcanon, interpret
+
+    class _ArProgress:
+        def update(self, *a):
+            pass
+
+        def nextphase(self, *a):
+            pass
+
+    class _BandCanon(glcanon.GLCanon, interpret.StatMixin):
+        def __init__(self, stat):
+            glcanon.GLCanon.__init__(self, {}, 'xyz')
+            interpret.StatMixin.__init__(self, stat, 0)
+            self.progress = _ArProgress()
+            self.moves = []      # (start, end, torch_on[, arc_center])
+            self.torch = False
+
+        def next_line(self, state):
+            glcanon.GLCanon.next_line(self, state)
+            # spindle: 3 = M3, 4 = M4 (torch on), 5 = M5 (torch off)
+            self.torch = state.spindle in (3, 4)
+
+        def straight_feed(self, *args):
+            start = tuple(self.lo)
+            glcanon.GLCanon.straight_feed(self, *args)
+            self.moves.append((start, tuple(self.lo), self.torch))
+
+        def arc_feed(self, *args):
+            start = tuple(self.lo)
+            before = len(self.arcfeed)
+            # args: end_x, end_y, center_x, center_y in program coordinates
+            center = None
+            try:
+                cx, cy = float(args[2]), float(args[3])
+                # rotate_and_translate maps program XY to the recorded coordinates
+                c = self.rotate_and_translate(cx, cy, 0, 0, 0, 0, 0, 0, 0)
+                center = (c[0], c[1])
+            except Exception:
+                center = None
+            glcanon.GLCanon.arc_feed(self, *args)
+            segs = self.arcfeed[before:]
+            if segs:
+                for _ln, s, e, _f, _t in segs:
+                    self.moves.append((tuple(s), tuple(e), self.torch, center))
+            else:
+                self.moves.append((start, tuple(self.lo), self.torch, center))
+
+    stat = linuxcnc.stat()
+    stat.poll()
+    ini = linuxcnc.ini(ini_path)
+    param = ini.find('RS274NGC', 'PARAMETER_FILE') if ini else None
+    tmpdir = tempfile.mkdtemp(prefix='arcrunner_band_')
+    try:
+        tmp_param = os.path.join(tmpdir, os.path.basename(param or 'linuxcnc.var'))
+        if param:
+            if not os.path.isabs(param):
+                param = os.path.join(os.path.dirname(ini_path), param)
+            if os.path.isfile(param):
+                shutil.copy(param, tmp_param)
+        canon = _BandCanon(stat)
+        canon.parameter_file = tmp_param
+        unitcode = 'G%d' % (20 + (stat.linear_units == 1))
+        # The preview parser does not know QtPlasmaC's M190 material change or
+        # M66 wait. Comment those lines in a temporary copy so BAND FRAME can
+        # still read the cut moves. The loaded program itself is not changed.
+        parse_path = path
+        try:
+            with open(path, 'r', errors='replace') as _pf:
+                _src = _pf.readlines()
+            _changed = False
+            _out = []
+            for _ln in _src:
+                _st = _ln.lstrip()
+                _up = _st.upper()
+                if _up.startswith('M190') or _up.startswith('M66'):
+                    _out.append('(' + _ln.strip() + ')\n')
+                    _changed = True
+                else:
+                    _out.append(_ln)
+            if _changed:
+                parse_path = os.path.join(tmpdir, 'band_parse.ngc')
+                with open(parse_path, 'w') as _pf:
+                    _pf.writelines(_out)
+        except Exception:
+            parse_path = path
+        result, seq = gcode.parse(parse_path, canon, unitcode, '')
+        if result > gcode.MIN_ERROR:
+            raise RuntimeError('program could not be interpreted (line {})'.format(seq))
+        return canon
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+def _ar_unrotate(pt, cx, cy, angle_deg, _m=_ar_math):
+    """Undo the XY rotation around (cx, cy), like glcanon.unrotate_preview()."""
+    a = _m.radians(-angle_deg)
+    c, s = _m.cos(a), _m.sin(a)
+    x, y = pt[0] - cx, pt[1] - cy
+    return (x * c - y * s + cx, x * s + y * c + cy)
+
+
+def _ar_hull(points):
+    """Convex hull (Andrew monotone chain), counter-clockwise, no repeated end."""
+    pts = sorted(set((round(p[0], 6), round(p[1], 6)) for p in points))
+    if len(pts) <= 2:
+        return pts
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower = []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    upper = []
+    for p in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return lower[:-1] + upper[:-1]
+
+
+def _ar_simplify_outer(hull, max_points=32, _m=_ar_math):
+    """Reduce hull vertices without cutting inside: a removed vertex is replaced
+    by the crossing of the lines of its two neighbouring edges, which lies
+    outside the hull. Collinear vertices are simply dropped."""
+    h = list(hull)
+
+    def line_cross(p1, p2, p3, p4):
+        d1 = (p2[0] - p1[0], p2[1] - p1[1])
+        d2 = (p4[0] - p3[0], p4[1] - p3[1])
+        den = d1[0] * d2[1] - d1[1] * d2[0]
+        if abs(den) < 1e-12:
+            return None
+        t = ((p3[0] - p1[0]) * d2[1] - (p3[1] - p1[1]) * d2[0]) / den
+        return (p1[0] + t * d1[0], p1[1] + t * d1[1])
+
+    changed = True
+    while changed and len(h) > 3:
+        changed = False
+        for i in range(len(h)):
+            a, b, c = h[i - 1], h[i], h[(i + 1) % len(h)]
+            cr = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+            base = _m.hypot(c[0] - a[0], c[1] - a[1]) or 1.0
+            if abs(cr) / base < 1e-6:
+                del h[i]
+                changed = True
+                break
+    while len(h) > max_points and len(h) > 3:
+        best = None
+        n = len(h)
+        for i in range(n):
+            a, b, c, d = h[i - 2], h[i - 1], h[i], h[(i + 1) % n]
+            x = line_cross(a, b, c, d)
+            if x is None:
+                continue
+            if (x[0] - b[0]) * (b[0] - a[0]) + (x[1] - b[1]) * (b[1] - a[1]) < -1e-9:
+                continue
+            if (c[0] - x[0]) * (d[0] - c[0]) + (c[1] - x[1]) * (d[1] - c[1]) < -1e-9:
+                continue
+            added = abs((x[0] - b[0]) * (c[1] - b[1]) - (x[1] - b[1]) * (c[0] - b[0])) / 2.0
+            if best is None or added < best[0]:
+                best = (added, i, x)
+        if best is None:
+            break
+        _added, i, x = best
+        prev = (i - 1) % n
+        h[prev] = x
+        del h[i]
+    return h
+
+
+def _ar_band_outline(_self=self):
+    """Hull of the cutting moves in absolute machine coordinates at zero
+    rotation, in inches (parser internal units). Returns list of (x, y)."""
+    import linuxcnc
+    m = _self.arcrunnerMath
+    st = linuxcnc.stat()
+    st.poll()
+    path = st.file
+    if not path:
+        raise RuntimeError('no program loaded')
+    ini_path = getattr(st, 'ini_filename', '') or _self.PATHS.INI_PATH
+    canon = _self.arcrunnerParseProgram(path, ini_path, _self)
+    rot = st.rotation_xy
+    gx, gy = st.g5x_offset[0], st.g5x_offset[1]
+    pts = []
+    for mv in canon.moves:
+        s, e, on = mv[0], mv[1], mv[2]
+        if not on:
+            continue
+        if abs(e[0] - s[0]) < 1e-9 and abs(e[1] - s[1]) < 1e-9:
+            continue  # Z-only move (pierce / retract)
+        for p in (s, e):
+            pts.append(_self.arcrunnerUnrotate(p, gx, gy, rot))
+        if len(mv) > 3 and mv[3] is not None:
+            # arc segment: put a point on the arc at the chord middle, pushed
+            # out by the sagitta of half the segment, so the hull covers the arc
+            cx, cy = mv[3]
+            mx, my = (s[0] + e[0]) / 2.0, (s[1] + e[1]) / 2.0
+            r = m.hypot(s[0] - cx, s[1] - cy)
+            d = m.hypot(mx - cx, my - cy)
+            if r > 1e-9 and d > 1e-9:
+                half = m.hypot(mx - s[0], my - s[1]) / 2.0
+                sag = r - m.sqrt(max(r * r - half * half, 0.0))
+                k = (r + sag + 0.0004) / d   # 0.0004 inch ~ 0.01 mm
+                pts.append(_self.arcrunnerUnrotate((cx + (mx - cx) * k, cy + (my - cy) * k), gx, gy, rot))
+    if len(pts) < 3:
+        raise RuntimeError('no cutting moves found')
+    hull = _self.arcrunnerHull(pts)
+    if len(hull) < 3:
+        raise RuntimeError('cutting moves are in a straight line')
+    return _self.arcrunnerSimplify(hull)
+
+
+def _ar_band_frame_points(xOffset, yOffset, _self=self):
+    """Hull points as frame points: [start, p1, p2, ..., p1], rotated like
+    rotate_frame(), in the GUI units. Also returns the hull extents."""
+    import linuxcnc
+    m = _self.arcrunnerMath
+    hull = _self.arcrunnerBandOutline(_self)
+    scale = 25.4 if _self.units == 'mm' else 1.0   # parser units are inches
+    st = linuxcnc.stat()
+    st.poll()
+    xStart = st.g5x_offset[0] + xOffset
+    yStart = st.g5x_offset[1] + yOffset
+    coords = [[xStart, yStart]]
+    for x, y in hull:
+        coords.append([round(x * scale + xOffset, 5), round(y * scale + yOffset, 5)])
+    coords.append(list(coords[1]))
+    angle = m.radians(st.rotation_xy)
+    c, s = m.cos(angle), m.sin(angle)
+    out = [coords[0]]
+    for x, y in coords[1:]:
+        tx, ty = x - xStart, y - yStart
+        out.append([(tx * c) - (ty * s) + xStart, (tx * s) + (ty * c) + yStart])
+    xs = [p[0] for p in out[1:]]
+    ys = [p[1] for p in out[1:]]
+    return out, min(xs), min(ys), max(xs), max(ys)
+
+
+def _ar_bounds_check(boundsType, xOffset, yOffset, _self=self):
+    res = _self.arcrunnerOrigBounds(boundsType, xOffset, yOffset)
+    band = _self.arcrunnerBand
+    if not band['active'] or 'framing' not in boundsType:
+        return res
+    try:
+        pts, xMin, yMin, xMax, yMax = _self.arcrunnerBandFramePoints(xOffset, yOffset, _self)
+        if len(pts) < 5:
+            raise RuntimeError('outline has too few points')
+        band['points'] = pts
+        msgList, units, box = res
+        # Check the hull's own extents. The simplified hull can sit slightly
+        # outside the stock rectangle, and the rectangle also includes rapids
+        # that the band path does not trace.
+        msgList = []
+        _self.boundsError[boundsType] = False
+        if xMin < _self.xMin:
+            msgList.extend(['X', 'MIN', '{:0.2f}'.format(float(_self.xMin - xMin))])
+            _self.boundsError[boundsType] = True
+        if xMax > _self.xMax:
+            msgList.extend(['X', 'MAX', '{:0.2f}'.format(float(xMax - _self.xMax))])
+            _self.boundsError[boundsType] = True
+        if yMin < _self.yMin:
+            msgList.extend(['Y', 'MIN', '{:0.2f}'.format(float(_self.yMin - yMin))])
+            _self.boundsError[boundsType] = True
+        if yMax > _self.yMax:
+            msgList.extend(['Y', 'MAX', '{:0.2f}'.format(float(yMax - _self.yMax))])
+            _self.boundsError[boundsType] = True
+        return msgList, units, pts
+    except Exception as err:
+        band['points'] = None
+        try:
+            STATUS.emit('error', linuxcnc.OPERATOR_ERROR,
+                        'BAND FRAME: could not build the rubber-band outline ({}). Using the box frame instead.'.format(err))
+        except Exception:
+            pass
+        return res
+
+
+def _ar_call_mdi(cmd, _self=self):
+    band = _self.arcrunnerBand
+    orig = _self.arcrunnerOrigCallMdi
+    pts = band['points']
+    if not band['active'] or not pts:
+        return orig(cmd)
+    c = ' '.join(str(cmd).split()).upper()
+    if c.startswith('G53 G0 X') and not band['started']:
+        # rapid to the first hull point, then queue the rest of the outline
+        band['started'] = True
+        band['queue'] = list(pts[2:])
+        band['g1left'] = 4
+        return orig('G53 G0 X{:0.2f} Y{:0.2f}'.format(pts[1][0], pts[1][1]))
+    if band['started'] and c.startswith('G53 G1 X') and band['g1left'] > 0:
+        band['g1left'] -= 1
+        if not band['queue']:
+            return None   # outline already finished; drop the stock rectangle side
+        feed = ''
+        if ' F' in c:
+            feed = ' F' + c.split(' F', 1)[1].strip()
+        p = band['queue'].pop(0)
+        return orig('G53 G1 X{:0.2f} Y{:0.2f}{}'.format(p[0], p[1], feed))
+    if band['started'] and c.startswith('G0 X0 Y0'):
+        rest = band['queue']
+        band['queue'] = []
+        for p in rest:
+            orig('G53 G1 X{:0.2f} Y{:0.2f}'.format(p[0], p[1]))
+        band['started'] = False
+        return orig(cmd)
+    return orig(cmd)
+
+
+def _ar_laser_mode():
+    """True when the shared ArcRunner latch is in LASER MODE."""
+    try:
+        return bool(hal.get_value('arcrunner.mode.out'))
+    except Exception:
+        try:
+            return bool(hal.get_value('qtplasmac.laser_touch'))
+        except Exception:
+            return False
+
+
+def _ar_frame_job(state, _self=self):
+    """BOX FRAME and BAND FRAME follow TORCH MODE / LASER MODE.
+
+    Stock frame_job() applies the laser offset whenever the LASER button is
+    visible, and that button stays visible whenever a laser offset is set,
+    even in TORCH MODE. In TORCH MODE the laser button is hidden only while
+    frame_job() runs, so both frame buttons trace with the torch and no
+    offset. In LASER MODE the stock path is left alone, including the
+    out-of-bounds fallback to the torch.
+    """
+    band = _self.arcrunnerBand
+    band['queue'] = []
+    band['started'] = False
+    band['g1left'] = 0
+    laser = _self.w['laser']
+    hide_laser = False
+    try:
+        if laser.isVisible() and not _self.arcrunnerLaserMode():
+            laser.hide()
+            hide_laser = True
+        return _self.arcrunnerOrigFrameJob(state)
+    finally:
+        if hide_laser:
+            laser.show()
+        band['active'] = False
+        band['points'] = None
+        band['queue'] = []
+        band['started'] = False
+
+
+def _ar_band_pressed(_self=self):
+    band = _self.arcrunnerBand
+    n = band['slot']
+    if n is None:
+        return
+    btn = _self.w['button_{}'.format(n)]
+    if not btn.isEnabled():
+        return
+    band['active'] = True
+    band['points'] = None
+    band['queue'] = []
+    band['started'] = False
+    _self.frame_job(True)
+
+
+self.arcrunnerParseProgram = _ar_parse_program
+self.arcrunnerUnrotate = _ar_unrotate
+self.arcrunnerHull = _ar_hull
+self.arcrunnerSimplify = _ar_simplify_outer
+self.arcrunnerBandOutline = _ar_band_outline
+self.arcrunnerBandFramePoints = _ar_band_frame_points
+self.arcrunnerOrigBounds = self.bounds_check
+self.arcrunnerOrigFrameJob = self.frame_job
+self.arcrunnerOrigCallMdi = ACTION.CALL_MDI
+self.bounds_check = _ar_bounds_check
+self.frame_job = _ar_frame_job
+ACTION.CALL_MDI = _ar_call_mdi
+self.arcrunnerBandPressed = _ar_band_pressed
+self.arcrunnerLaserMode = _ar_laser_mode
+self.arcrunnerBandButton = _ar_band_button
+# ---- end ArcRunner BAND FRAME ----
+
+# ---- ArcRunner laser offset pins and shutdown wording ----
+# Two HAL float outputs carry the saved [LASER_OFFSET] in millimetres.
+# arcrunner_postgui.hal wires them to motion.analog-in-00 (X) and
+# motion.analog-in-01 (Y), which the gamepad subroutines read with M66 E0 / E1.
+# user_periodic.py refreshes the pins about every 100 ms, so a new value saved
+# with SETTINGS -> SET OFFSETS is picked up in the same session.
+self.arcrunnerLaserOffsetXPin = self.h.newpin('laser_offset_x', hal.HAL_FLOAT, hal.HAL_OUT)
+self.arcrunnerLaserOffsetYPin = self.h.newpin('laser_offset_y', hal.HAL_FLOAT, hal.HAL_OUT)
+try:
+    self.arcrunnerLaserOffsetXPin.set(float(self.laserOffsetX))
+    self.arcrunnerLaserOffsetYPin.set(float(self.laserOffsetY))
+except Exception:
+    pass
+
+# The shutdown confirmation is built inside QtPlasmaC's closeEvent and shown by
+# dialog_show_yesno(). Wrap that dialog and replace QtPlasmaC with ArcRunner in
+# the title and the message. The confirmation itself stays enabled.
+self.arcrunnerOrigYesNo = self.dialog_show_yesno
+
+def _arcrunner_dialog_show_yesno(icon, title, error, *args, _self=self, **kwargs):
+    try:
+        if isinstance(title, str):
+            title = title.replace('QtPlasmaC', 'ArcRunner')
+        if isinstance(error, str):
+            error = error.replace('QtPlasmaC', 'ArcRunner')
+    except Exception:
+        pass
+    # Laser framing out of bounds: say which way and how far to move the part,
+    # and offer torch framing for this run only, or cancel. The mode latch is
+    # not changed.
+    try:
+        if isinstance(error, str) and 'due to laser offset' in error and isinstance(title, str) and 'Axis Limit' in title:
+            import re
+            hits = re.findall(r'([XY]) portion of move would exceed the (minimum|maximum) limit by ([0-9.]+)\s*(\w+)', error)
+            lines = []
+            by_axis = {}
+            for axis, side, amount, units in hits:
+                by_axis.setdefault(axis, []).append((side, amount, units))
+                lines.append('{} laser path would exceed the {} limit by {} {}.'.format(axis, side, amount, units))
+            moves = []
+            for axis, items in by_axis.items():
+                sides = {side for side, amount, units in items}
+                if 'minimum' in sides and 'maximum' in sides:
+                    moves.append('The laser path is longer than the {} axis travel, so moving the part cannot make laser framing fit.'.format(axis))
+                    continue
+                side, amount, units = items[0]
+                if axis == 'Y' and side == 'minimum':
+                    direction = 'up (+Y)'
+                elif axis == 'Y' and side == 'maximum':
+                    direction = 'down (-Y)'
+                elif axis == 'X' and side == 'minimum':
+                    direction = 'right (+X)'
+                else:
+                    direction = 'left (-X)'
+                moves.append('Move the part {} by at least {} {} so laser framing fits.'.format(direction, amount, units))
+            if moves:
+                error = '\n' + '\n'.join(lines + [''] + moves) + '\n\nFrame with the torch instead for this run, or cancel.\n'
+                args = ('USE TORCH', 'CANCEL') + tuple(args[2:])
+    except Exception:
+        pass
+    return _self.arcrunnerOrigYesNo(icon, title, error, *args, **kwargs)
+
+self.dialog_show_yesno = _arcrunner_dialog_show_yesno
+# ---- end ArcRunner laser offset pins and shutdown wording ----
+
+# ---- ArcRunner hide the VM realtime-delay popup ----
+# QtPlasmaC sets self.virtualMachine only when the DMI product name contains
+# "virtual" or "vmware". This QEMU VM reports "Standard PC (Q35 + ICH9, 2009)",
+# so the stock check misses it and the "Unexpected realtime delay" operator
+# error is shown. Mark the machine as virtual only when it really is a VM
+# (QEMU/KVM vendor, or systemd-detect-virt). Real hardware is left unchanged.
+try:
+    _ar_vm = False
+    try:
+        with open('/sys/class/dmi/id/sys_vendor', 'r') as _f:
+            _vendor = _f.read().strip().lower()
+        if 'qemu' in _vendor or 'kvm' in _vendor:
+            _ar_vm = True
+    except Exception:
+        pass
+    if not _ar_vm:
+        try:
+            import subprocess as _ar_sp
+            _det = _ar_sp.run(['systemd-detect-virt'], capture_output=True, text=True, timeout=2)
+            _kind = (_det.stdout or '').strip().lower()
+            if _det.returncode == 0 and _kind and _kind != 'none':
+                _ar_vm = True
+        except Exception:
+            pass
+    if _ar_vm:
+        self.virtualMachine = True
+except Exception:
+    pass
+# ---- end ArcRunner hide the VM realtime-delay popup ----

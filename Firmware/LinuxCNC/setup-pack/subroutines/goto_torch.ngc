@@ -7,8 +7,8 @@ o<goto_torch> sub
   o110 else
     #<scale> = [1.0 / 25.4]
   o110 endif
-  (Lift Z to machine Z -10 mm, 10 mm below the top home switch, before any X/Y move)
-  G53 G0 Z[-10.0 * #<scale>]
+  (Lift Z to 5 mm below the AXIS_Z maximum, so the move stays inside the Z limits on the sim and on the table)
+  G53 G0 Z[[#<_ini[AXIS_Z]MAX_LIMIT> - 5.0] * #<scale>]
   (Torch nozzle onto work 0,0)
   G90 G0 X0.0 Y0.0
   (MSG, MODE: TORCH - zeroing at nozzle)
