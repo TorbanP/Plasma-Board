@@ -1,0 +1,620 @@
+component clearpath_rehome "ClearPath-SD on-demand rehoming and ASG-MT HLFB monitor for ArcRunner";
+
+description """
+Manages on-demand hardstop rehoming and real-time HLFB fault detection for
+four Teknic ClearPath-SD motors on a Mesa 7I76E (X, tandem Y1+Y2, Z) using
+ClearPath Manual Homing ("User Seeks Home", Upon Every Enable) and HLFB set
+to ASG-Position with Measured Torque (45 Hz).
+
+Hardware mapping (ArcRunner):
+  OUT1 (TB6-18) = Z Enable       | IN8 (TB6-9) = Z  HLFB (JOINT_3)
+  OUT2 (TB6-19) = X Enable       | IN5 (TB6-6) = X  HLFB (JOINT_0)
+  OUT3 (TB6-20) = Y1+Y2 Enable   | IN6 (TB6-7) = Y1 HLFB (JOINT_1)
+                                 | IN7 (TB6-8) = Y2 HLFB (JOINT_2)
+
+Behavior:
+  - Machine Power ON (F2) energizes all 4 motors stationary (no surprise move).
+  - HOME ALL or per-axis HOME drops that channel's Enable for rearm-off-time
+    (default 50 ms, shorter than LinuxCNC's 100 ms HOME_DELAY so Enable is
+    back before search motion starts) to re-arm ClearPath Manual Homing, and
+    blanks HLFB for rearm-blank-time (default 250 ms) after Enable rises.
+  - Home-switch handshake (per joint, driven by joint.N.home-state):
+      * A hardstop is accepted only while joint.N.home-state is
+        HOME_INITIAL_SEARCH_WAIT (7), after blanking, when HLFB has been
+        steady HIGH (ASG) for asg-confirm-time (default 65 ms), AND either
+        the motor has shown 45 Hz PWM since blanking ended (it moved), or
+        HLFB has been steady HIGH for already-at-stop-time (default 300 ms)
+        while the joint is commanded toward the stop (already against the
+        stop, so ClearPath ignores the steps and never moves). Idle ASG
+        before the search move starts is never accepted.
+      * home-sw-out stays TRUE through deceleration, HOME_SET_COARSE_POSITION
+        (8) and HOME_FALL_SEARCH_START (13), so a brief HLFB dip cannot cause
+        "Home switch inactive before start of latch move".
+      * home-sw-out drops only in HOME_FALL_SEARCH_WAIT (14), once the joint
+        has been moving away (joint.N.vel-cmd) for latch-release-time
+        (default 30 ms), or after latch-release-max (default 150 ms) in
+        state 14 as a fallback. ClearPath has then seen steps away and has
+        exited homing mode.
+  - HLFB steady LOW > fault-timeout (default 65 ms) while enabled trips
+    amp-fault-out; dropping Enable (F2 off, E-Stop, or re-arm pulse) never
+    trips an amp fault.
+  - Homing X or Y alone while Z is unhomed or below z-safe-min is blocked:
+    abort-out is held TRUE (to halui.abort) until the blocked homing has
+    actually stopped, and z-unsafe-msg stays TRUE while the blocked homing
+    request is active.
+""";
+
+license "GPL";
+author "ArcRunner / Torban Peterson";
+
+// --- Inputs ---
+pin in  bit   machine_on      "TRUE when LinuxCNC machine power (F2) is ON";
+
+pin in  bit   z_homing        "joint.3.homing";
+pin in  bit   x_homing        "joint.0.homing";
+pin in  bit   y1_homing       "joint.1.homing";
+pin in  bit   y2_homing       "joint.2.homing";
+
+pin in  s32   z_home_state    "joint.3.home-state (7=HOME_INITIAL_SEARCH_WAIT, 14=HOME_FALL_SEARCH_WAIT)";
+pin in  s32   x_home_state    "joint.0.home-state";
+pin in  s32   y1_home_state   "joint.1.home-state";
+pin in  s32   y2_home_state   "joint.2.home-state";
+
+pin in  float z_vel_cmd       "joint.3.vel-cmd (machine units/s)";
+pin in  float x_vel_cmd       "joint.0.vel-cmd (machine units/s)";
+pin in  float y1_vel_cmd      "joint.1.vel-cmd (machine units/s)";
+pin in  float y2_vel_cmd      "joint.2.vel-cmd (machine units/s)";
+
+pin in  bit   z_hlfb          "Z ClearPath HLFB input (7I76E IN8, active HIGH)";
+pin in  bit   x_hlfb          "X ClearPath HLFB input (7I76E IN5, active HIGH)";
+pin in  bit   y1_hlfb         "Y1 ClearPath HLFB input (7I76E IN6, active HIGH)";
+pin in  bit   y2_hlfb         "Y2 ClearPath HLFB input (7I76E IN7, active HIGH)";
+
+pin in  bit   z_homed         "joint.3.homed (used for Z-safe check before X/Y solo rehome)";
+pin in  float z_pos_fb        "joint.3.pos-fb in machine units (Z=0 at top hardstop, negative down)";
+
+// --- Outputs: Enable ---
+pin out bit   enable_z_out    "To 7I76E OUT1 (TB6-18): Z ClearPath Enable+";
+pin out bit   enable_x_out    "To 7I76E OUT2 (TB6-19): X ClearPath Enable+";
+pin out bit   enable_y_out    "To 7I76E OUT3 (TB6-20): Y1+Y2 ClearPath Enable+";
+
+// --- Outputs: Home Switch Handshake ---
+pin out bit   z_home_sw_out   "To joint.3.home-sw-in";
+pin out bit   x_home_sw_out   "To joint.0.home-sw-in";
+pin out bit   y1_home_sw_out  "To joint.1.home-sw-in";
+pin out bit   y2_home_sw_out  "To joint.2.home-sw-in";
+
+// --- Outputs: Amp Fault ---
+pin out bit   z_amp_fault_out  "To joint.3.amp-fault-in";
+pin out bit   x_amp_fault_out  "To joint.0.amp-fault-in";
+pin out bit   y1_amp_fault_out "To joint.1.amp-fault-in";
+pin out bit   y2_amp_fault_out "To joint.2.amp-fault-in";
+
+// --- Outputs: Z-Safety Interlock ---
+pin out bit   abort_out       "To halui.abort: held TRUE while a Z-unsafe X/Y homing is still in progress";
+pin out bit   z_unsafe_msg    "TRUE while an X/Y homing request is blocked because Z is low/unhomed";
+pin out bit   z_is_safe       "Diagnostic: TRUE when Z is homed and at/above z-safe-min";
+
+// --- Outputs: Diagnostics & HLFB Duty Telemetry ---
+pin out s32   z_state         "Z state: 0=OFF 1=NORMAL 2=REARM_OFF 3=BLANK 4=SEEKING 5=HARDSTOP_FOUND 6=RELEASED 7=Z_BLOCKED";
+pin out s32   x_state         "X state";
+pin out s32   y1_state        "Y1 state";
+pin out s32   y2_state        "Y2 state";
+
+pin out bit   z_moved         "Diagnostic: Z HLFB showed PWM (motion) since blanking ended";
+pin out bit   x_moved         "Diagnostic: X HLFB showed PWM (motion) since blanking ended";
+pin out bit   y1_moved        "Diagnostic: Y1 HLFB showed PWM (motion) since blanking ended";
+pin out bit   y2_moved        "Diagnostic: Y2 HLFB showed PWM (motion) since blanking ended";
+
+pin out bit   z_asg           "TRUE when Z HLFB is steady HIGH (>= asg-confirm-time)";
+pin out bit   x_asg           "TRUE when X HLFB is steady HIGH (>= asg-confirm-time)";
+pin out bit   y1_asg          "TRUE when Y1 HLFB is steady HIGH (>= asg-confirm-time)";
+pin out bit   y2_asg          "TRUE when Y2 HLFB is steady HIGH (>= asg-confirm-time)";
+
+pin out float z_duty          "Smoothed Z HLFB duty cycle (0.0=off/fault, 0.05..0.95=torque PWM, 1.0=ASG)";
+pin out float x_duty          "Smoothed X HLFB duty cycle";
+pin out float y1_duty         "Smoothed Y1 HLFB duty cycle";
+pin out float y2_duty         "Smoothed Y2 HLFB duty cycle";
+
+// --- Tunable Parameters ---
+param rw float rearm_off_time       = 0.050 "Seconds Enable drops LOW to re-arm ClearPath Manual Homing (keep < 0.100 = LinuxCNC HOME_DELAY)";
+param rw float rearm_blank_time     = 0.250 "Seconds after re-arm Enable rises before motion/ASG evidence is collected";
+param rw float enable_blank_time    = 0.250 "Seconds after machine-on rises before checking HLFB amp-fault";
+param rw float asg_confirm_time     = 0.065 "Continuous HLFB HIGH seconds to confirm ASG (~3 periods of 45Hz PWM)";
+param rw float already_at_stop_time = 0.300 "Seconds of steady ASG with no PWM seen, in HOME_INITIAL_SEARCH_WAIT, to accept 'already at hardstop'";
+param rw float latch_release_time   = 0.030 "Seconds of commanded motion away in HOME_FALL_SEARCH_WAIT before dropping home-sw-out";
+param rw float latch_release_max    = 0.150 "Fallback: max seconds in HOME_FALL_SEARCH_WAIT before dropping home-sw-out";
+param rw float vel_threshold        = 0.01  "Minimum |vel-cmd| (machine units/s) considered moving";
+param rw float fault_timeout        = 0.065 "Continuous HLFB LOW seconds while enabled to trip amp-fault";
+param rw float z_safe_min           = -5.0  "Minimum Z machine pos (mm) required to allow solo X or Y homing";
+
+// --- Internal state variables ---
+variable int    st_z = 0;
+variable int    st_x = 0;
+variable int    st_y1 = 0;
+variable int    st_y2 = 0;
+variable int    st_y_ch = 0;
+
+variable double t_en_z = 0.0;
+variable double t_en_x = 0.0;
+variable double t_en_y = 0.0;
+
+variable double t_rearm_z = 0.0;
+variable double t_rearm_x = 0.0;
+variable double t_rearm_y = 0.0;
+
+variable double hi_z = 0.0;
+variable double hi_x = 0.0;
+variable double hi_y1 = 0.0;
+variable double hi_y2 = 0.0;
+
+variable double lo_z = 0.0;
+variable double lo_x = 0.0;
+variable double lo_y1 = 0.0;
+variable double lo_y2 = 0.0;
+
+variable double duty_z = 0.0;
+variable double duty_x = 0.0;
+variable double duty_y1 = 0.0;
+variable double duty_y2 = 0.0;
+
+// handshake memory, one set per joint
+variable int    mv_z = 0;
+variable int    mv_x = 0;
+variable int    mv_y1 = 0;
+variable int    mv_y2 = 0;
+variable int    sd_z = 0;
+variable int    sd_x = 0;
+variable int    sd_y1 = 0;
+variable int    sd_y2 = 0;
+variable double ts_z = 0.0;
+variable double ts_x = 0.0;
+variable double ts_y1 = 0.0;
+variable double ts_y2 = 0.0;
+variable double tf_z = 0.0;
+variable double tf_x = 0.0;
+variable double tf_y1 = 0.0;
+variable double tf_y2 = 0.0;
+variable double ta_z = 0.0;
+variable double ta_x = 0.0;
+variable double ta_y1 = 0.0;
+variable double ta_y2 = 0.0;
+
+variable int    prev_machine_on = 0;
+
+function _ fp;
+
+;;
+
+enum cp_state {
+    CP_OFF            = 0,
+    CP_NORMAL         = 1,
+    CP_REARM_OFF      = 2,
+    CP_REARM_BLANK    = 3,
+    CP_SEEKING        = 4,
+    CP_HARDSTOP_FOUND = 5,
+    CP_RELEASED       = 6,
+    CP_Z_BLOCKED      = 7
+};
+
+/* LinuxCNC homing.c home_state_t values (joint.N.home-state) */
+#define HS_INITIAL_SEARCH_WAIT 7
+#define HS_FALL_SEARCH_START   13
+#define HS_FALL_SEARCH_WAIT    14
+
+static void update_hlfb_metrics(int hlfb_in, double dt, double asg_t,
+                                double *hi_t, double *lo_t, double *duty_val,
+                                int *asg_out)
+{
+    double alpha = dt / 0.10;
+    if (alpha > 1.0) alpha = 1.0;
+    if (alpha < 0.0) alpha = 0.0;
+
+    if (hlfb_in) {
+        *hi_t += dt;
+        *lo_t = 0.0;
+        *duty_val += alpha * (1.0 - *duty_val);
+    } else {
+        *lo_t += dt;
+        *hi_t = 0.0;
+        *duty_val += alpha * (0.0 - *duty_val);
+    }
+    *asg_out = (*hi_t >= asg_t) ? 1 : 0;
+}
+
+static void reset_handshake(int *moved, int *sdir, double *t_still,
+                            double *t_fall, double *t_away)
+{
+    *moved = 0;
+    *sdir = 0;
+    *t_still = 0.0;
+    *t_fall = 0.0;
+    *t_away = 0.0;
+}
+
+/* Per-joint virtual home switch handshake. Called every servo cycle once the
+   joint is past re-arm blanking (st == SEEKING / HARDSTOP_FOUND / RELEASED). */
+static void step_handshake(int *st, int homing_in, int hs, double vel,
+                           int hlfb_in, int asg, double dt,
+                           double still_t, double rel_t, double rel_max, double vthr,
+                           int *moved, int *sdir, double *t_still,
+                           double *t_fall, double *t_away, int *sw_out)
+{
+    if (!homing_in) {
+        *st = CP_NORMAL;
+        *sw_out = 0;
+        reset_handshake(moved, sdir, t_still, t_fall, t_away);
+        return;
+    }
+
+    if (*st == CP_SEEKING) {
+        *sw_out = 0;
+        /* Only collect evidence while LinuxCNC is actually searching. */
+        if (hs == HS_INITIAL_SEARCH_WAIT) {
+            if (!hlfb_in) *moved = 1;          /* a PWM LOW pulse = motor moving */
+            if (vel > vthr) *sdir = 1;
+            else if (vel < -vthr) *sdir = -1;
+
+            if (asg) {
+                if (*moved) {
+                    /* moved, then settled/hardstop: ASG after motion */
+                    *st = CP_HARDSTOP_FOUND;
+                    *sw_out = 1;
+                } else {
+                    /* never saw motion: accept only after a long steady ASG
+                       while commanded toward the stop (already against it) */
+                    int commanded = (vel > vthr) || (vel < -vthr);
+                    if (commanded) *t_still += dt; else *t_still = 0.0;
+                    if (*t_still >= still_t) {
+                        *st = CP_HARDSTOP_FOUND;
+                        *sw_out = 1;
+                    }
+                }
+            } else {
+                *t_still = 0.0;
+            }
+        } else {
+            *t_still = 0.0;
+        }
+    } else if (*st == CP_HARDSTOP_FOUND) {
+        /* Hold the switch through deceleration, state 8 and state 13.
+           Release only inside HOME_FALL_SEARCH_WAIT (14). */
+        *sw_out = 1;
+        if (hs == HS_FALL_SEARCH_WAIT) {
+            int away;
+            *t_fall += dt;
+            if (*sdir != 0) {
+                away = (*sdir > 0) ? (vel < -vthr) : (vel > vthr);
+            } else {
+                away = (vel > vthr) || (vel < -vthr);
+            }
+            if (away) *t_away += dt;
+            if (*t_away >= rel_t || *t_fall >= rel_max) {
+                *st = CP_RELEASED;
+                *sw_out = 0;
+            }
+        } else if (hs > HS_FALL_SEARCH_WAIT && hs != 25) {
+            /* LinuxCNC already moved past the latch (should not happen) */
+            *st = CP_RELEASED;
+            *sw_out = 0;
+        }
+    } else if (*st == CP_RELEASED) {
+        *sw_out = 0;
+    }
+}
+
+FUNCTION(_) {
+    double dt = fperiod;
+    int asg_tmp;
+    int hsw_tmp;
+    int z_safe_now;
+
+    // 1. Update Z-safety status
+    z_safe_now = (z_homed && (z_pos_fb >= z_safe_min)) ? 1 : 0;
+    z_is_safe = z_safe_now;
+
+    // 2. Always update HLFB signal metrics
+    update_hlfb_metrics(z_hlfb,  dt, asg_confirm_time, &hi_z,  &lo_z,  &duty_z,  &asg_tmp); z_asg  = asg_tmp; z_duty  = duty_z;
+    update_hlfb_metrics(x_hlfb,  dt, asg_confirm_time, &hi_x,  &lo_x,  &duty_x,  &asg_tmp); x_asg  = asg_tmp; x_duty  = duty_x;
+    update_hlfb_metrics(y1_hlfb, dt, asg_confirm_time, &hi_y1, &lo_y1, &duty_y1, &asg_tmp); y1_asg = asg_tmp; y1_duty = duty_y1;
+    update_hlfb_metrics(y2_hlfb, dt, asg_confirm_time, &hi_y2, &lo_y2, &duty_y2, &asg_tmp); y2_asg = asg_tmp; y2_duty = duty_y2;
+
+    // 3. Machine OFF / E-Stop: drop all enables cleanly, zero faults, reset states
+    if (!machine_on) {
+        st_z = CP_OFF;
+        st_x = CP_OFF;
+        st_y1 = CP_OFF;
+        st_y2 = CP_OFF;
+        st_y_ch = CP_OFF;
+
+        t_en_z = t_en_x = t_en_y = 0.0;
+        t_rearm_z = t_rearm_x = t_rearm_y = 0.0;
+        reset_handshake(&mv_z,  &sd_z,  &ts_z,  &tf_z,  &ta_z);
+        reset_handshake(&mv_x,  &sd_x,  &ts_x,  &tf_x,  &ta_x);
+        reset_handshake(&mv_y1, &sd_y1, &ts_y1, &tf_y1, &ta_y1);
+        reset_handshake(&mv_y2, &sd_y2, &ts_y2, &tf_y2, &ta_y2);
+
+        enable_z_out = 0;
+        enable_x_out = 0;
+        enable_y_out = 0;
+
+        z_home_sw_out = 0;
+        x_home_sw_out = 0;
+        y1_home_sw_out = 0;
+        y2_home_sw_out = 0;
+
+        z_amp_fault_out = 0;
+        x_amp_fault_out = 0;
+        y1_amp_fault_out = 0;
+        y2_amp_fault_out = 0;
+
+        abort_out = 0;
+        z_unsafe_msg = 0;
+
+        z_state = st_z;
+        x_state = st_x;
+        y1_state = st_y1;
+        y2_state = st_y2;
+        z_moved = x_moved = y1_moved = y2_moved = 0;
+        prev_machine_on = 0;
+        return;
+    }
+
+    // 4. Rising edge of machine_on: enter NORMAL with enable blanking
+    if (!prev_machine_on) {
+        st_z = CP_NORMAL;
+        st_x = CP_NORMAL;
+        st_y1 = CP_NORMAL;
+        st_y2 = CP_NORMAL;
+        st_y_ch = CP_NORMAL;
+        t_en_z = t_en_x = t_en_y = 0.0;
+        t_rearm_z = t_rearm_x = t_rearm_y = 0.0;
+        prev_machine_on = 1;
+    }
+
+    // ======================== Z AXIS (OUT1, IN8) ========================
+    if (st_z == CP_NORMAL || st_z == CP_OFF) {
+        st_z = CP_NORMAL;
+        enable_z_out = 1;
+        z_home_sw_out = 0;
+        t_en_z += dt;
+        if (z_homing) {
+            st_z = CP_REARM_OFF;
+            t_rearm_z = 0.0;
+            enable_z_out = 0;
+            reset_handshake(&mv_z, &sd_z, &ts_z, &tf_z, &ta_z);
+        }
+    } else if (st_z == CP_REARM_OFF) {
+        enable_z_out = 0;
+        z_home_sw_out = 0;
+        t_rearm_z += dt;
+        if (!z_homing) {
+            st_z = CP_NORMAL;
+            t_en_z = 0.0;
+            enable_z_out = 1;
+        } else if (t_rearm_z >= rearm_off_time) {
+            st_z = CP_REARM_BLANK;
+            t_rearm_z = 0.0;
+            enable_z_out = 1;
+        }
+    } else if (st_z == CP_REARM_BLANK) {
+        enable_z_out = 1;
+        z_home_sw_out = 0;
+        t_rearm_z += dt;
+        if (!z_homing) {
+            st_z = CP_NORMAL;
+            t_en_z = t_rearm_z;
+        } else if (t_rearm_z >= rearm_blank_time) {
+            st_z = CP_SEEKING;
+            t_en_z = enable_blank_time;
+            reset_handshake(&mv_z, &sd_z, &ts_z, &tf_z, &ta_z);
+        }
+    } else {
+        enable_z_out = 1;
+        t_en_z += dt;
+        hsw_tmp = z_home_sw_out;
+        step_handshake(&st_z, z_homing, z_home_state, z_vel_cmd, z_hlfb, z_asg, dt,
+                       already_at_stop_time, latch_release_time, latch_release_max, vel_threshold,
+                       &mv_z, &sd_z, &ts_z, &tf_z, &ta_z, &hsw_tmp);
+        z_home_sw_out = hsw_tmp;
+        if (!z_homing) { st_z = CP_NORMAL; t_en_z = enable_blank_time; }
+    }
+
+    // Z Amp Fault: only active when enabled and past blanking window
+    if (enable_z_out && st_z != CP_REARM_OFF && st_z != CP_REARM_BLANK && t_en_z >= enable_blank_time) {
+        z_amp_fault_out = (lo_z >= fault_timeout) ? 1 : 0;
+    } else {
+        z_amp_fault_out = 0;
+    }
+
+    // ======================== X AXIS (OUT2, IN5) ========================
+    if (st_x == CP_NORMAL || st_x == CP_OFF) {
+        st_x = CP_NORMAL;
+        enable_x_out = 1;
+        x_home_sw_out = 0;
+        t_en_x += dt;
+        if (x_homing) {
+            if (!z_safe_now) {
+                st_x = CP_Z_BLOCKED;
+            } else {
+                st_x = CP_REARM_OFF;
+                t_rearm_x = 0.0;
+                enable_x_out = 0;
+                reset_handshake(&mv_x, &sd_x, &ts_x, &tf_x, &ta_x);
+            }
+        }
+    } else if (st_x == CP_Z_BLOCKED) {
+        enable_x_out = 1;
+        x_home_sw_out = 0;
+        t_en_x += dt;
+        if (!x_homing) {
+            st_x = CP_NORMAL;
+        }
+    } else if (st_x == CP_REARM_OFF) {
+        enable_x_out = 0;
+        x_home_sw_out = 0;
+        t_rearm_x += dt;
+        if (!x_homing) {
+            st_x = CP_NORMAL;
+            t_en_x = 0.0;
+            enable_x_out = 1;
+        } else if (t_rearm_x >= rearm_off_time) {
+            st_x = CP_REARM_BLANK;
+            t_rearm_x = 0.0;
+            enable_x_out = 1;
+        }
+    } else if (st_x == CP_REARM_BLANK) {
+        enable_x_out = 1;
+        x_home_sw_out = 0;
+        t_rearm_x += dt;
+        if (!x_homing) {
+            st_x = CP_NORMAL;
+            t_en_x = t_rearm_x;
+        } else if (t_rearm_x >= rearm_blank_time) {
+            st_x = CP_SEEKING;
+            t_en_x = enable_blank_time;
+            reset_handshake(&mv_x, &sd_x, &ts_x, &tf_x, &ta_x);
+        }
+    } else {
+        enable_x_out = 1;
+        t_en_x += dt;
+        hsw_tmp = x_home_sw_out;
+        step_handshake(&st_x, x_homing, x_home_state, x_vel_cmd, x_hlfb, x_asg, dt,
+                       already_at_stop_time, latch_release_time, latch_release_max, vel_threshold,
+                       &mv_x, &sd_x, &ts_x, &tf_x, &ta_x, &hsw_tmp);
+        x_home_sw_out = hsw_tmp;
+        if (!x_homing) { st_x = CP_NORMAL; t_en_x = enable_blank_time; }
+    }
+
+    if (enable_x_out && st_x != CP_REARM_OFF && st_x != CP_REARM_BLANK && t_en_x >= enable_blank_time) {
+        x_amp_fault_out = (lo_x >= fault_timeout) ? 1 : 0;
+    } else {
+        x_amp_fault_out = 0;
+    }
+
+    // ==================== TANDEM Y1 + Y2 (OUT3, IN6+IN7) ====================
+    {
+        int y_any_homing = (y1_homing || y2_homing) ? 1 : 0;
+
+        if (st_y_ch == CP_NORMAL || st_y_ch == CP_OFF) {
+            st_y_ch = CP_NORMAL;
+            enable_y_out = 1;
+            y1_home_sw_out = 0;
+            y2_home_sw_out = 0;
+            st_y1 = CP_NORMAL;
+            st_y2 = CP_NORMAL;
+            t_en_y += dt;
+            if (y_any_homing) {
+                if (!z_safe_now) {
+                    st_y_ch = CP_Z_BLOCKED;
+                    st_y1 = CP_Z_BLOCKED;
+                    st_y2 = CP_Z_BLOCKED;
+                } else {
+                    st_y_ch = CP_REARM_OFF;
+                    st_y1 = CP_REARM_OFF;
+                    st_y2 = CP_REARM_OFF;
+                    t_rearm_y = 0.0;
+                    enable_y_out = 0;
+                    reset_handshake(&mv_y1, &sd_y1, &ts_y1, &tf_y1, &ta_y1);
+                    reset_handshake(&mv_y2, &sd_y2, &ts_y2, &tf_y2, &ta_y2);
+                }
+            }
+        } else if (st_y_ch == CP_Z_BLOCKED) {
+            enable_y_out = 1;
+            y1_home_sw_out = 0;
+            y2_home_sw_out = 0;
+            t_en_y += dt;
+            if (!y_any_homing) {
+                st_y_ch = CP_NORMAL;
+                st_y1 = CP_NORMAL;
+                st_y2 = CP_NORMAL;
+            }
+        } else if (st_y_ch == CP_REARM_OFF) {
+            enable_y_out = 0;
+            y1_home_sw_out = 0;
+            y2_home_sw_out = 0;
+            t_rearm_y += dt;
+            if (!y_any_homing) {
+                st_y_ch = CP_NORMAL;
+                st_y1 = CP_NORMAL;
+                st_y2 = CP_NORMAL;
+                t_en_y = 0.0;
+                enable_y_out = 1;
+            } else if (t_rearm_y >= rearm_off_time) {
+                st_y_ch = CP_REARM_BLANK;
+                st_y1 = CP_REARM_BLANK;
+                st_y2 = CP_REARM_BLANK;
+                t_rearm_y = 0.0;
+                enable_y_out = 1;
+            }
+        } else if (st_y_ch == CP_REARM_BLANK) {
+            enable_y_out = 1;
+            y1_home_sw_out = 0;
+            y2_home_sw_out = 0;
+            t_rearm_y += dt;
+            if (!y_any_homing) {
+                st_y_ch = CP_NORMAL;
+                st_y1 = CP_NORMAL;
+                st_y2 = CP_NORMAL;
+                t_en_y = t_rearm_y;
+            } else if (t_rearm_y >= rearm_blank_time) {
+                st_y_ch = CP_SEEKING;
+                st_y1 = CP_SEEKING;
+                st_y2 = CP_SEEKING;
+                t_en_y = enable_blank_time;
+                reset_handshake(&mv_y1, &sd_y1, &ts_y1, &tf_y1, &ta_y1);
+                reset_handshake(&mv_y2, &sd_y2, &ts_y2, &tf_y2, &ta_y2);
+            }
+        } else {
+            enable_y_out = 1;
+            t_en_y += dt;
+            if (!y_any_homing) {
+                st_y_ch = CP_NORMAL;
+                st_y1 = CP_NORMAL;
+                st_y2 = CP_NORMAL;
+                y1_home_sw_out = 0;
+                y2_home_sw_out = 0;
+            } else {
+                hsw_tmp = y1_home_sw_out;
+                step_handshake(&st_y1, y1_homing, y1_home_state, y1_vel_cmd, y1_hlfb, y1_asg, dt,
+                               already_at_stop_time, latch_release_time, latch_release_max, vel_threshold,
+                               &mv_y1, &sd_y1, &ts_y1, &tf_y1, &ta_y1, &hsw_tmp);
+                y1_home_sw_out = hsw_tmp;
+
+                hsw_tmp = y2_home_sw_out;
+                step_handshake(&st_y2, y2_homing, y2_home_state, y2_vel_cmd, y2_hlfb, y2_asg, dt,
+                               already_at_stop_time, latch_release_time, latch_release_max, vel_threshold,
+                               &mv_y2, &sd_y2, &ts_y2, &tf_y2, &ta_y2, &hsw_tmp);
+                y2_home_sw_out = hsw_tmp;
+
+                if (st_y1 == CP_NORMAL && st_y2 == CP_NORMAL) st_y_ch = CP_NORMAL;
+            }
+        }
+
+        if (enable_y_out && st_y_ch != CP_REARM_OFF && st_y_ch != CP_REARM_BLANK && t_en_y >= enable_blank_time) {
+            y1_amp_fault_out = (lo_y1 >= fault_timeout) ? 1 : 0;
+            y2_amp_fault_out = (lo_y2 >= fault_timeout) ? 1 : 0;
+        } else {
+            y1_amp_fault_out = 0;
+            y2_amp_fault_out = 0;
+        }
+    }
+
+    // ==================== Z-SAFETY ABORT (held until homing stops) ====================
+    // halui is a userspace process that polls about every 20 ms and acts on the
+    // rising edge of halui.abort. Holding abort-out until the blocked homing
+    // has actually stopped means a missed poll cannot leave the homing running.
+    abort_out = ((st_x == CP_Z_BLOCKED && x_homing) ||
+                 (st_y_ch == CP_Z_BLOCKED && (y1_homing || y2_homing))) ? 1 : 0;
+    z_unsafe_msg = abort_out;
+
+    // Update diagnostic pins
+    z_state  = st_z;
+    x_state  = st_x;
+    y1_state = st_y1;
+    y2_state = st_y2;
+    z_moved  = mv_z;
+    x_moved  = mv_x;
+    y1_moved = mv_y1;
+    y2_moved = mv_y2;
+}

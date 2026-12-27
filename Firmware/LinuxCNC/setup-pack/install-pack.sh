@@ -576,6 +576,20 @@ fi
 cp -f "$PACK_DIR/gamepad_postgui.hal" "$CFG/gamepad_postgui.hal"
 echo "Gamepad HAL template -> $CFG/gamepad_postgui.hal (not enabled)"
 
+# ClearPath-SD on-demand rehoming files (real M720q / Mesa 7I76E machine only; NOT enabled here
+# so simulator configs without hm2_7i76e hardware keep starting cleanly).
+for f in clearpath_rehome.comp clearpath_rehome.hal arcrunner_homing.ini clearpath_msp_settings.md; do
+    if [ ! -f "$PACK_DIR/$f" ]; then
+        echo "Missing $PACK_DIR/$f"
+        exit 1
+    fi
+    if [ -f "$CFG/$f" ] && ! cmp -s "$PACK_DIR/$f" "$CFG/$f"; then
+        backup "$CFG/$f"
+    fi
+    cp -f "$PACK_DIR/$f" "$CFG/$f"
+done
+echo "ClearPath-SD rehoming files -> $CFG/ (real machine only; not enabled)"
+
 # INI: [RS274NGC] SUBROUTINE_PATH and [HALUI] MDI_COMMAND.
 # QtPlasmaC keeps [RS274NGC] in an #INCLUDE file (qtplasmac_metric_ini.inc). LinuxCNC expands
 # #INCLUDE in place and uses the FIRST matching section/key, so edit the file that holds the
@@ -807,6 +821,7 @@ echo "  - gamepad subroutines (goto_torch, goto_laser, zero_x, zero_y, zero_xy) 
 echo "  - [RS274NGC] SUBROUTINE_PATH includes ~/linuxcnc/nc_files/subroutines"
 echo "  - [HALUI] MDI_COMMAND 00-04 call the five gamepad subroutines"
 echo "  - gamepad HAL template -> $CFG/gamepad_postgui.hal"
+echo "  - ClearPath-SD rehoming files -> $CFG/clearpath_rehome.{comp,hal}, arcrunner_homing.ini, clearpath_msp_settings.md (real machine only; not enabled)"
 echo "  - user buttons 1-16 (8 rows of 2) incl. TORCH MODE / LASER MODE (slot 14)"
 echo "  - UNITS MM / UNITS INCH button in the DRO top bar (between WCS and CAMERA)"
 echo "  - dynamic button labels -> $CFG/qtplasmac_custom.py, $CFG/user_periodic.py"
@@ -825,3 +840,18 @@ echo "  so it is left out of POSTGUI_HALFILE on purpose."
 echo "  To enable it later, plug in the dongle, check the controller name in the file, then add this line"
 echo "  under [HAL] in $INI (after the existing POSTGUI_HALFILE lines, including arcrunner_postgui.hal):"
 echo "    POSTGUI_HALFILE = gamepad_postgui.hal"
+
+echo
+echo "ClearPath-SD on-demand rehoming (real M720q / Mesa 7I76E machine only; NOT enabled):"
+echo "  clearpath_rehome.comp, clearpath_rehome.hal, arcrunner_homing.ini and"
+echo "  clearpath_msp_settings.md were copied to $CFG/ but left out of [HAL] HALFILE"
+echo "  so the simulator config (which has no hm2_7i76e pins) continues to run."
+echo "  To activate on the real table:"
+echo "    1. Compile and install the realtime HAL component once:"
+echo "         sudo halcompile --install "$CFG/clearpath_rehome.comp""
+echo "    2. Configure all 4 ClearPath-SD motors in MSP per $CFG/clearpath_msp_settings.md"
+echo "       (Manual Hardstop Homing 'User Seeks Home', Upon Every Enable; HLFB = ASG-MT 45 Hz)."
+echo "    3. Apply the homing parameters from $CFG/arcrunner_homing.ini to your real machine .ini."
+echo "    4. Add this line under [HAL] in your real machine .ini AFTER your pncconf HAL file,"
+echo "       qtplasmac_comp.hal, and custom.hal (do NOT enable on sim.qtplasmac):"
+echo "         HALFILE = clearpath_rehome.hal"

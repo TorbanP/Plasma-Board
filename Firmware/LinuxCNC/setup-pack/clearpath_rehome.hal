@@ -1,0 +1,111 @@
+# =============================================================================
+# ArcRunner On-Demand ClearPath-SD Rehoming & HLFB Monitor (Mesa 7I76E)
+# For a pncconf-generated QtPlasmaC config (LinuxCNC 2.9.10)
+# =============================================================================
+# Install the compiled component once before loading this HAL file:
+#   sudo halcompile --install clearpath_rehome.comp
+#
+# Load it AFTER the pncconf HAL file and qtplasmac_comp.hal, e.g. in the .ini:
+#   HALFILE = qtplasmac_l_metric.hal      (pncconf output)
+#   HALFILE = qtplasmac_comp.hal
+#   HALFILE = custom.hal
+#   HALFILE = clearpath_rehome.hal
+#
+# Prerequisites:
+#   1. ClearPath MSP (all 4 motors):
+#        - Mode: Step & Direction
+#        - Homing: Hard Stop Homing -> Manual ("User Seeks Home"), Upon Every Enable
+#        - HLFB:   ASG-Position with Measured Torque, 45 Hz carrier
+#   2. In pncconf, leave 7I76E inputs IN5..IN8 (TB6-6..9) and outputs
+#      OUT1..OUT3 (TB6-18..20) as unused. If any of them is assigned, pncconf
+#      connects it to a signal and the "net" lines below will fail with
+#      "pin ... was already linked". Fix: unassign it in pncconf, or add
+#      "unlinkp <pin>" before the net line.
+#
+# Why this file reuses existing signals:
+#   - pncconf always writes  net machine-is-on  halui.machine.is-on
+#     so machine-on is taken from the existing signal "machine-is-on".
+#   - pncconf QtPlasmaC writes  net plasmac:axis-position joint.3.pos-fb => ...
+#     so Z position is taken from the existing signal "plasmac:axis-position".
+#   - pncconf always writes  net x-home-sw => joint.0.home-sw-in  (and
+#     y-home-sw, y2-home-sw, z-home-sw) even when no home switch is assigned.
+#     With no switch assigned those signals have no writer, so this file
+#     drives them. If a home switch input IS assigned to one of them, that
+#     input already writes the signal; run "unlinkp <input pin>" first.
+#   - Checked in pncconf build_HAL.py and qtplasmac_comp.hal: joint.N.homing,
+#     joint.N.homed, joint.N.home-state, joint.N.vel-cmd and
+#     joint.N.amp-fault-in are not connected by either, so new signals are fine.
+#     (Open-loop stepgen configs connect joint.N.motor-pos-cmd, not vel-cmd.)
+#
+# The warning uses LinuxCNC's built-in "message" component. pncconf and
+# QtPlasmaC do not load it. If another HAL file in this config already loads
+# "message", merge z-unsafe-notice into that loadrt line instead.
+# =============================================================================
+
+loadrt clearpath_rehome
+loadrt message names=z-unsafe-notice messages="Cannot home X or Y while Z is down or unhomed. Home Z or raise Z above -5 mm first."
+addf clearpath-rehome.0 servo-thread
+addf z-unsafe-notice    servo-thread
+
+# --- Timing & Safety Parameters (metric .ini; adjust z-safe-min to -0.20 if imperial) ---
+setp clearpath-rehome.0.rearm-off-time       0.050   # 50 ms Enable LOW to re-arm ClearPath; < 100 ms HOME_DELAY so Enable is back before search starts
+setp clearpath-rehome.0.rearm-blank-time     0.250   # 250 ms after Enable rises before motion/ASG evidence counts
+setp clearpath-rehome.0.enable-blank-time    0.250   # 250 ms blanking after F2 Power On
+setp clearpath-rehome.0.asg-confirm-time     0.065   # 65 ms steady HIGH (~3x 45Hz periods) confirms ASG
+setp clearpath-rehome.0.already-at-stop-time 0.300   # steady ASG with no PWM for 300 ms while commanded into the stop = already at stop
+setp clearpath-rehome.0.latch-release-time   0.030   # drop home switch 30 ms after the joint starts moving away (state 14)
+setp clearpath-rehome.0.latch-release-max    0.150   # fallback: drop home switch 150 ms after entering state 14
+setp clearpath-rehome.0.fault-timeout        0.065   # 65 ms steady LOW trips amp-fault
+setp clearpath-rehome.0.z-safe-min          -5.0     # Z must be homed and >= -5.0 mm to solo-home X/Y
+
+# --- Machine Power & Z-Safety Inputs (existing pncconf signals) ---
+net machine-is-on          => clearpath-rehome.0.machine-on
+net plasmac:axis-position  => clearpath-rehome.0.z-pos-fb
+net cp-z-homed             <= joint.3.homed           => clearpath-rehome.0.z-homed
+
+# --- Joint Homing Active Inputs ---
+net cp-x-homing     <= joint.0.homing          => clearpath-rehome.0.x-homing
+net cp-y1-homing    <= joint.1.homing          => clearpath-rehome.0.y1-homing
+net cp-y2-homing    <= joint.2.homing          => clearpath-rehome.0.y2-homing
+net cp-z-homing     <= joint.3.homing          => clearpath-rehome.0.z-homing
+
+# --- LinuxCNC Homing State (7 = HOME_INITIAL_SEARCH_WAIT, 14 = HOME_FALL_SEARCH_WAIT) ---
+net cp-x-home-state  <= joint.0.home-state     => clearpath-rehome.0.x-home-state
+net cp-y1-home-state <= joint.1.home-state     => clearpath-rehome.0.y1-home-state
+net cp-y2-home-state <= joint.2.home-state     => clearpath-rehome.0.y2-home-state
+net cp-z-home-state  <= joint.3.home-state     => clearpath-rehome.0.z-home-state
+
+# --- Commanded Joint Velocity (detects commanded search and the move away) ---
+net cp-x-vel-cmd    <= joint.0.vel-cmd         => clearpath-rehome.0.x-vel-cmd
+net cp-y1-vel-cmd   <= joint.1.vel-cmd         => clearpath-rehome.0.y1-vel-cmd
+net cp-y2-vel-cmd   <= joint.2.vel-cmd         => clearpath-rehome.0.y2-vel-cmd
+net cp-z-vel-cmd    <= joint.3.vel-cmd         => clearpath-rehome.0.z-vel-cmd
+
+# --- ClearPath HLFB Inputs (7I76E TB6-6..9 = IN5..IN8, active HIGH) ---
+net cp-x-hlfb       <= hm2_7i76e.0.7i76.0.0.input-05 => clearpath-rehome.0.x-hlfb
+net cp-y1-hlfb      <= hm2_7i76e.0.7i76.0.0.input-06 => clearpath-rehome.0.y1-hlfb
+net cp-y2-hlfb      <= hm2_7i76e.0.7i76.0.0.input-07 => clearpath-rehome.0.y2-hlfb
+net cp-z-hlfb       <= hm2_7i76e.0.7i76.0.0.input-08 => clearpath-rehome.0.z-hlfb
+
+# --- Split ClearPath Enable Outputs (7I76E TB6-18..20 = OUT1..OUT3) ---
+net cp-ena-z        <= clearpath-rehome.0.enable-z-out => hm2_7i76e.0.7i76.0.0.output-01
+net cp-ena-x        <= clearpath-rehome.0.enable-x-out => hm2_7i76e.0.7i76.0.0.output-02
+net cp-ena-y        <= clearpath-rehome.0.enable-y-out => hm2_7i76e.0.7i76.0.0.output-03
+
+# --- Virtual Home Switch Handshake: drive pncconf's existing home-switch signals ---
+net x-home-sw       <= clearpath-rehome.0.x-home-sw-out
+net y-home-sw       <= clearpath-rehome.0.y1-home-sw-out
+net y2-home-sw      <= clearpath-rehome.0.y2-home-sw-out
+net z-home-sw       <= clearpath-rehome.0.z-home-sw-out
+
+# --- Real-Time Servo Amp Fault (masked when Enable is off or re-arming) ---
+net cp-x-fault      <= clearpath-rehome.0.x-amp-fault-out  => joint.0.amp-fault-in
+net cp-y1-fault     <= clearpath-rehome.0.y1-amp-fault-out => joint.1.amp-fault-in
+net cp-y2-fault     <= clearpath-rehome.0.y2-amp-fault-out => joint.2.amp-fault-in
+net cp-z-fault      <= clearpath-rehome.0.z-amp-fault-out  => joint.3.amp-fault-in
+
+# --- Z-Safety Interlock (held abort while a blocked X/Y home is still running) ---
+# pncconf only creates a signal named "abort" on halui.abort if an abort input
+# was assigned. If "show sig abort" shows one, use:  net abort <= clearpath-rehome.0.abort-out
+net cp-z-unsafe-abort <= clearpath-rehome.0.abort-out    => halui.abort
+net cp-z-unsafe-msg   <= clearpath-rehome.0.z-unsafe-msg => z-unsafe-notice.trigger
