@@ -310,7 +310,7 @@ QComboBox#material_selector QAbstractItemView QScrollBar:vertical {
     border: 0px;
     border-radius: 4px;
     margin: 0px;
-    width: 28px;
+    width: 38px;
 }
 QComboBox#material_selector QAbstractItemView QScrollBar::handle:vertical {
     background: #5cff8d;

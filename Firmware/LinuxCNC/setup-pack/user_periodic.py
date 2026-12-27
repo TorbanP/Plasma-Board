@@ -564,36 +564,37 @@ try:
             _rel_lay.setContentsMargins(_m.left(), _m.top(), 10, _m.bottom())
     _row = self.w['frame_10'].layout()
     if _row is not None:
-        # No gaps between the DRO top-row buttons.
-        if _row.spacing() != -4:
-            _row.setSpacing(-4)
-        if _row.contentsMargins().top() != 0 or _row.contentsMargins().bottom() != 0:
-            _rm = _row.contentsMargins()
-            _row.setContentsMargins(_rm.left(), 0, _rm.right(), 0)
+        # Five buttons in frame_10: GOTO HOME, WCS G54, UNITS MM, CAMERA, LASER.
+        # Spacing 0 and margins 0 put them edge to edge. Equal stretch and an
+        # Ignored horizontal policy keep the widths equal even when labels differ.
+        # One fixed height matches HOME ALL. HOME ALL, X0Y0 and grid spacing stay.
+        if _row.spacing() != 0:
+            _row.setSpacing(0)
+        _rm = _row.contentsMargins()
+        if (_rm.left(), _rm.top(), _rm.right(), _rm.bottom()) != (0, 0, 0, 0):
+            _row.setContentsMargins(0, 0, 0, 0)
         for _i in reversed(range(_row.count())):
             _sp = _row.itemAt(_i).spacerItem()
             if _sp is not None:
                 _row.takeAt(_i)
+        _hh = self.w['home_all'].height()
         _btns = [self.w['button_17'], self.w['wcs_button'], getattr(self, '_arcrunner_units_btn', None),
                  self.w['camera'], self.w['laser']]
         for _b in _btns:
             if _b is None:
                 continue
-            if _b.minimumWidth() != 40:
-                _b.setMinimumWidth(40)
+            if _b.minimumWidth() != 0:
+                _b.setMinimumWidth(0)
             if _b.maximumWidth() != 16777215:
                 _b.setMaximumWidth(16777215)
-            # Fill the height of the DRO top row so the buttons sit flush with
-            # the coordinate boxes instead of leaving a gap above and below.
-            _rh = self.w['frame_10'].height()
-            if _rh >= 30:
-                if _b.minimumHeight() != _rh:
-                    _b.setMinimumHeight(_rh)
-                if _b.maximumHeight() != _rh:
-                    _b.setMaximumHeight(_rh)
+            if _hh >= 30:
+                if _b.minimumHeight() != _hh:
+                    _b.setMinimumHeight(_hh)
+                if _b.maximumHeight() != _hh:
+                    _b.setMaximumHeight(_hh)
             _pol = _b.sizePolicy()
-            if _pol.horizontalPolicy() != _QSP2.Expanding:
-                _pol.setHorizontalPolicy(_QSP2.Expanding)
+            if _pol.horizontalPolicy() != _QSP2.Ignored:
+                _pol.setHorizontalPolicy(_QSP2.Ignored)
                 _b.setSizePolicy(_pol)
         for _i in range(_row.count()):
             if _row.itemAt(_i).widget() is not None and _row.stretch(_i) != 1:
@@ -602,25 +603,28 @@ except Exception:
     pass
 # ---- end ArcRunner RELOAD width and DRO top-row alignment ----
 
+
+
+
 # ---- ArcRunner wider material dropdown scrollbar ----
 # QtPlasmaC runs user_periodic.py about every 100 ms, inside the screen.
 # The scrollbar in the MATERIAL dropdown is the stock narrow bar, hard to grab
-# with a finger. This sets that scrollbar to 28 px wide. The popup is as wide
+# with a finger. This sets that scrollbar to 38 px wide. The popup is as wide
 # as the material bar, so the material names still fit beside the wider bar.
 # Colours are in qtplasmac_custom.qss and match the other scrollbars.
 try:
     _mv = self.w['material_selector'].view()
     _sb = _mv.verticalScrollBar()
-    if _sb.minimumWidth() != 28 or _sb.maximumWidth() != 28:
-        _sb.setMinimumWidth(28)
-        _sb.setMaximumWidth(28)
-        _sb.setFixedWidth(28)
+    if _sb.minimumWidth() != 38 or _sb.maximumWidth() != 38:
+        _sb.setMinimumWidth(38)
+        _sb.setMaximumWidth(38)
+        _sb.setFixedWidth(38)
     # The stock stylesheet sets QScrollBar:vertical { width: 20px }, which wins
     # over setFixedWidth. A stylesheet on this scrollbar itself overrides that,
-    # so the groove and the handle are both drawn about 28 px wide.
+    # so the groove and the handle are both drawn about 38 px wide.
     if not getattr(self, '_arcrunner_mat_sb_styled', False):
         _sb.setStyleSheet(
-            'QScrollBar:vertical { width: 28px; background: #0b140d; border: 0px; margin: 0px; }'
+            'QScrollBar:vertical { width: 38px; background: #0b140d; border: 0px; margin: 0px; }'
             'QScrollBar::handle:vertical { background: #5cff8d; border: 2px solid #5cff8d;'
             ' border-radius: 6px; margin: 3px; min-height: 48px; }'
             'QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }'
