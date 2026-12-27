@@ -88,3 +88,60 @@ try:
 except Exception:
     pass
 # ---- end ArcRunner jog buttons ----
+
+# ---- ArcRunner JOGGING panel layout (CONTINUOUS, FAST / SLOW, jog spacing) ----
+# Runs about every 100 ms inside the screen, after the jog-button block above.
+# 1. CONTINUOUS (#jogincrements): a plain combo box draws its text on the left.
+#    Making it editable gives it a line edit, which is set read-only and centred,
+#    so CONTINUOUS and the step sizes show in the middle. The line edit ignores
+#    mouse clicks, so a tap anywhere on CONTINUOUS still opens the drop-down list.
+# 2. Top row: CONTINUOUS is lined up with the left edge of the X- button and
+#    FAST / SLOW with the right edge of the Z+ button (a stretch between them
+#    pushes them apart). Their 64 px height comes from torban_ca.qss.
+# 3. Jog buttons: the jog grid shares out spare height between its rows, which
+#    makes the vertical gaps much bigger than the horizontal ones. The grid is
+#    limited to the height of three 64 px rows plus two 8 px gaps and moved to
+#    the bottom of the JOGGING panel, so the gaps match and the buttons sit lower.
+# Nothing under /usr/share/qtvcp is modified.
+try:
+    from PyQt5.QtCore import Qt
+    _ji = self.w['jogincrements']
+    if not _ji.isEditable():
+        _ji.setEditable(True)
+        _ji.setInsertPolicy(_ji.NoInsert)
+    _le = _ji.lineEdit()
+    if _le is not None:
+        if not _le.isReadOnly():
+            _le.setReadOnly(True)
+        if _le.alignment() != Qt.AlignCenter:
+            _le.setAlignment(Qt.AlignCenter)
+        if not _le.testAttribute(Qt.WA_TransparentForMouseEvents):
+            _le.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        if _le.focusPolicy() != Qt.NoFocus:
+            _le.setFocusPolicy(Qt.NoFocus)
+        if _le.font() != _ji.font():
+            _le.setFont(_ji.font())
+
+    _top = self.w['frame_18'].layout()
+    if not getattr(self, '_arcrunner_jog_top_done', False) and _top is not None:
+        # frame_18 starts 1 px in from the JOGGING panel edge; X- starts at 5 px
+        # and Z+ ends 2 px before the right edge.
+        _top.setContentsMargins(4, 2, 1, 0)
+        _top.setSpacing(6)
+        _top.insertStretch(1, 1)
+        self._arcrunner_jog_top_done = True
+
+    _grid_frame = self.w['jog_grid']
+    _grid = _grid_frame.layout()
+    if _grid is not None:
+        if _grid.verticalSpacing() != 8:
+            _grid.setVerticalSpacing(8)
+        _want_h = 3 * 64 + 2 * 8
+        if _grid_frame.maximumHeight() != _want_h:
+            _grid_frame.setMaximumHeight(_want_h)
+        _vl = self.w['jog_frame'].layout()
+        if _vl is not None and _vl.alignment() != Qt.AlignBottom:
+            _vl.setAlignment(_grid_frame, Qt.AlignBottom)
+except Exception:
+    pass
+# ---- end ArcRunner JOGGING panel layout ----
