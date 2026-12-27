@@ -1,5 +1,5 @@
 # ArcRunner — CNC Plasma Table Manual
-**Version 2.0 (2026-12-27) — ArcRunner 4'×4' CNC Plasma Table (Hypertherm Powermax 45XP) — Torban Peterson**
+**Version 2.1 (2026-12-27) — ArcRunner 4'×4' CNC Plasma Table (Hypertherm Powermax 45XP) — Torban Peterson**
 *Controller: Lenovo ThinkCentre M720q • Motion: Mesa 7I76E Rev B + THCAD-10 • Drives: 4× Teknic ClearPath-SD • Plasma: Hypertherm Powermax 45XP*
 
 ---
@@ -71,6 +71,7 @@
 | **v1.9** | 2026-12-26 | Added Appendix E: Wireless Gamepad / Xbox-Style Controller Jogging — 2.4 GHz dongle vs. Bluetooth, safety-first dead-man button map (`LB` slow / `RB` fast, left stick X/Y, right stick Z, `LB + X` / `LB + Y` / `LB + Start` laser-offset zero, `LB + A` torch on `(0, 0)`, `LB + B` laser on `(0, 0)`, `Back` pause, no Cycle Start), modal **Torch Mode** (`LB + A`) / **Laser Mode** (`LB + B`) zeroing remembered by a HAL `flipflop`, safe-Z lift (`G53 G0 Z-10 mm`) before each shuttle move, five small `.ngc` subroutines, laser-offset sign explanation with the Sharpie `+` trust test, and explained `udev`, `.ini` `[HALUI]` `MDI_COMMAND` 00–04, and `custom_postgui.hal` setup; noted that `torban_ca.qss` sets a `44px` minimum height on the bottom navigation tabs (`QTabBar::tab`) for easier touchscreen tapping, and that QtPlasmaC's directional jog arrows are fixed-size image assets (hence a handheld controller or wired MPG for frequent jogging). Appendix E is printed before Appendix D so the three wiring diagrams stay the last pages. |
 | **v1.10** | 2026-12-27 | Added Appendix F: Future Rotary Pipe Cutter (A-Axis) — overhang-mounted removable chuck (6"+ pipe), reserved `STEPGEN4` (`TB3-2`–`TB3-5`), `OUT6` (`TB6-23`), and `IN11` (`TB6-12`), optional cabinet bulkhead pre-wiring with the shielded Cat7 telco-pair colors, the two-desktop-icon `ArcRunner` / `ArcRunner Rotary` launcher workflow with explained `[KINS]`, `[TRAJ]`, `[AXIS_A]`, `[JOINT_4]` and `.desktop` snippets, and the LightBurn Rotary workflow; marked those Section 2 `TB3`/`TB6` rows as Optional / Reserved (still unused spares, so the Appendix D diagrams stay accurate). Appendix F is printed before Appendix D so the wiring diagrams stay the last pages. New pagination: every numbered section and every appendix now starts at the top of a new page, and subsection headings are kept with the text that follows them. |
 | **v2.0** | 2026-12-27 | Major Operator-First restructure (Daily Operation, Interface Walkthrough, Cut Charts & Troubleshooting moved to Part I; Wiring, ClearPath, OS/LinuxCNC Install & Commissioning in Part II; Appendices cleanly lettered A→F with Physical Wiring Diagrams last as Appendix F; every major section starts on a fresh page). Section and appendix numbers in the earlier rows of this table are the numbers used at the time of that revision. |
+| **v2.1** | 2026-12-27 | Added water table geometry, displacement, fill-volume and water-weight tables: the measured 4'×4' pan (Section 1) plus a 5'×10' area-scaled estimate, with connecting-hose and sub-tank evaporation-reserve notes, and a quick-reference table in Appendix D. Synced Section 4, Section 11.2 and Appendix A with the current `setup-pack/`: dynamic-label **`UNITS MM`** / **`UNITS INCH`** (slot 14) and **`TORCH MODE`** / **`LASER MODE`** (slot 18) toggle buttons, the shared Torch/Laser mode latch in `arcrunner_postgui.hal`, `gamepad_postgui.hal` loading after it, and the 64×64 px phosphor-green touch jog buttons. |
 
 ---
 
@@ -93,6 +94,47 @@
 - **M720q Enclosure Cooling:** Mount the ThinkCentre M720q inside a sealed or positive-pressure filtered electronics cabinet away from direct water-table splash, metal dust, and plasma slag. If vented, use a washable fine-mesh intake filter fan.
 - **Hardwired E-Stop (`K_ESTOP` — 24 V DC 3PDT master hardware E-stop relay):** The NC mushroom E-Stop breaks the coil of `K_ESTOP`. In hardware—independent of LinuxCNC—tripping E-Stop simultaneously breaks the **shared ClearPath `Enable−` (0 V) return for all 4 motors** (`Contact 1: 11→14`), cuts **Torch Start Relay `K1`** (`Contact 2: 21→24`), and drops `TB6-5` (`IN4`) to `0 V` (`Contact 3: 31→34`) so LinuxCNC immediately enters E-Stop state.
 - **Flyback Diodes:** Install a `1N4004` diode across **both** `K_ESTOP` and `K1` 24 V relay coils (cathode stripe toward `+24 V / A1`) to prevent inductive kickback from damaging Mesa 7I76E field outputs.
+
+### Water Table Dimensions, Displacement & Fill Volume
+
+These figures tell you how much water the table actually holds, how much that water weighs, and how big the pressurized sub-tank (Appendix D) should be. The **4'×4' ArcRunner table** figures come from measurements of the pan, slats and slat-holder rails. The **5'×10' table** has not been measured yet, so its figures are an **area-scaled estimate** at the same pan depth.
+
+#### 4'×4' ArcRunner Table (Measured)
+
+| Item | Specification (Metric / Imperial) |
+|---|---|
+| **Pan footprint** | `1359 × 1359 mm` (`53.5" × 53.5"`), `1.847 m²` (`19.9 sq ft`) |
+| **Pan sidewall depth** | `78 mm` (`3.07"`) |
+| **Center drain** | Sheet-metal base with a slight fold, modeled as a 4-sided inverted pyramid dropping `25.4 mm` (`1"`) to the center: adds `15.6 L` (`4.1 US gal` / `3.4 Imp gal`) |
+| **Slats** | `17×` 3/16" (`4.73 mm` measured; nominal `4.76 mm`) flat-bar slats. Their tops sit `88.9 mm` (`3.5"`) above the pan floor, `10.9 mm` (`0.43"`) proud of the `78 mm` pan rim, so the sheet cannot be fully submerged. |
+| **Slat holders** | `3×` slotted `3" × 3" × 7 mm` (`76.2 × 76.2 × 7 mm`) angle-iron rails, curved so the slats sit in a gentle arc |
+| **Displacement** | Slats `~6.9–8.5 L` (`1.8–2.3 US gal`) + 3 slotted angle rails `~3.5–4.1 L` (`~1.0 US gal`) |
+| **Connecting hose** | The hose joining the pan to the sub-tank holds only `~1–2 L` (`~0.3–0.5 US gal`) — inconsequential to the total volume |
+
+**Net water in the 4'×4' pan (after slat and rail displacement):**
+
+| Fill Level | Water Depth at Wall | Net Volume (Metric / Imperial) | Water Weight |
+|---|---|---|---|
+| **Brimful** | `78 mm` (`3.07"`) | **`~147 L`** (`38.8 US gal` / `32.3 Imp gal`) | `~147 kg` (`324 lbs`) |
+| **Working fill**, `10 mm` below rim | `68 mm` (`2.68"`) | **`~130 L`** (`34.3 US gal` / `28.5 Imp gal`) | `~130 kg` (`287 lbs`) |
+| **Working fill**, `15 mm` below rim | `63 mm` (`2.48"`) | **`~121 L`** (`32.0 US gal` / `26.6 Imp gal`) | `~121 kg` (`267 lbs`) |
+
+- **Water weight:** the working fill of `~121–130 L` weighs **`~121–130 kg` (`267–287 lbs`)**. Brimful, `~147 L` weighs **`~147 kg` (`324 lbs`)**.
+- **Wet bed load:** the slats and rails add about `~99 kg` (`~218 lbs`) of steel, so the total wet bed load at working fill is about **`~220–230 kg` (`~485–505 lbs`)**, not counting the sheet being cut.
+- **Target air gap (Powermax 45XP):** filling `5–10 mm` below the `78 mm` pan rim puts the water **`16–21 mm` (`5/8"–13/16"`) below the underside of the sheet**. That is the ideal air-plasma window: close enough to trap sparks, dross and smoke, with enough air gap to keep water from splashing back into the shield cap or trapping hydrogen under the plate. Because the slats stand proud of the rim, full sheets also slide on and off without catching the pan lip.
+- **Recommended sub-tank:** **45–55 US gal (`~170–210 L`)** gives comfortable air headspace above the water.
+- **Evaporation reserve:** keep a modest excess of water in the sub-tank, about **15–25% above the working pan fill** — roughly **`~20–30 L` (`5–8 US gal`)** on the 4'×4'. Normal evaporation is then absorbed without constant top-ups, while the tank still keeps plenty of air headspace and does not carry an oversized water reserve.
+
+#### 5'×10' Table (Area-Scaled Estimate — Until Measured)
+
+The 5'×10' volumes are scaled linearly by pan area from the measured 4'×4' pan, keeping the same `78 mm` depth. The low end keeps the same `139 mm` total pan margin beyond the cutting area (`2.87×` the 4'×4' pan area); the high end uses the nominal cutting-area ratio of 50 vs 16 sq ft (`3.125×`). **Treat these as estimates until the 5'×10' pan is measured.**
+
+| Fill Level | Estimated Volume (Metric / Imperial) | Estimated Water Weight |
+|---|---|---|
+| **Working fill**, `10–15 mm` below rim | **`~350–405 L`** (`92–107 US gal` / `77–89 Imp gal`) | `~350–405 kg` (`770–893 lbs`) |
+| **Brimful** | **`~420–460 L`** (`111–122 US gal` / `92–101 Imp gal`) | `~420–460 kg` (`926–1,014 lbs`) |
+
+- **Recommended sub-tank:** **120–150 US gal (`~450–570 L`)**, as a single tank or linked drums/reservoir, leaving room for the same 15–25% evaporation reserve.
 
 ---
 
@@ -210,22 +252,22 @@ sudo systemctl restart smbd
 
 ## 4. QtPlasmaC Touchscreen Interface & Operator Walkthrough
 
-QtPlasmaC is a **complete, turnkey plasma-cutting interface** shipped right inside LinuxCNC 2.9.10—you do not build the screen from scratch. During `pncconf` setup, select the **`16:9` widescreen layout** tailored for your **ASUS VT229H 21.5" 1080p capacitive touchscreen** *(built-in `4:3` and `9:16` portrait layouts are also available)*. The only UI elements you customize are live screen colors (`SETTINGS → GUI COLORS`), fonts (`qtplasmac_custom.qss`), and up to **20 custom User Button slots**. The screenshots in this section are **your own dot-matrix phosphor-green `torban.ca` theme** captured from the QtPlasmaC simulator, shown full-screen, with the 17-button paired layout installed by `setup-pack/install-pack.sh`.
+QtPlasmaC is a **complete, turnkey plasma-cutting interface** shipped right inside LinuxCNC 2.9.10—you do not build the screen from scratch. During `pncconf` setup, select the **`16:9` widescreen layout** tailored for your **ASUS VT229H 21.5" 1080p capacitive touchscreen** *(built-in `4:3` and `9:16` portrait layouts are also available)*. The only UI elements you customize are live screen colors (`SETTINGS → GUI COLORS`), fonts (`qtplasmac_custom.qss`), and up to **20 custom User Button slots**. The screenshots in this section are **your own dot-matrix phosphor-green `torban.ca` theme** captured from the QtPlasmaC simulator, shown full-screen, with the paired User Button layout installed by `setup-pack/install-pack.sh`.
 
 ### 4.1 `MAIN` Tab — Daily Operating Screen
 
-![MAIN Tab — torban.ca Dot-Matrix Green Theme, Full-Screen Layout & 17 Paired User Buttons](qtplasmac-ui/v18/qtplasmac_main_v18.png)
+![MAIN Tab — torban.ca Dot-Matrix Green Theme, Full-Screen Layout, Dynamic-Label Toggle Buttons & 64×64 Touch Jog Buttons](qtplasmac-ui/v18/qtplasmac_main_v21.png)
 
 | Screen Zone | Controls & What You Use It For |
 |---|---|
 | **Top Status Bar** | **`E-STOP`** (`F1`), **`POWER`** (`F2` — triggers sequential `Z → X → Y1+Y2` ClearPath homing on first enable), **`HOME ALL`** (switches into World Mode at `G53 X0 Y0 Z0`), plus live status/fault banners. |
-| **`DRO` & Work Coordinates** | Live `X / Y / Z` position readout with **`HOME`** (left) and **`0`** work-zero (right) buttons per axis, **`X0Y0`**, and **`LASER`** touch-off. **`LASER`** appears only once non-zero **`[LASER_OFFSET]`** `X`/`Y` values are saved (Section 2.2). Keep the laser dot at least the offset amount (e.g., `50 mm` for `Y = +50`) in from the front edge before pressing **`LASER`** — otherwise the offset move would go outside the soft limits, and LinuxCNC shows an out-of-boundary warning without moving the motors. There is no stock mm/inch toggle here; use the **`MM INCH`** User Button. |
-| **`JOGGING` Panel** | Touch-friendly **`X± / Y± / Z±`** arrows, **Continuous vs. Step Increment** selector (`0.1 mm` / `1 mm` / `10 mm` or inch equivalents), and **Jog Speed** slider. |
+| **`DRO` & Work Coordinates** | Live `X / Y / Z` position readout with **`HOME`** (left) and **`0`** work-zero (right) buttons per axis, **`X0Y0`**, and **`LASER`** touch-off. **`LASER`** appears only once non-zero **`[LASER_OFFSET]`** `X`/`Y` values are saved (Section 2.2). Keep the laser dot at least the offset amount (e.g., `50 mm` for `Y = +50`) in from the front edge before pressing **`LASER`** — otherwise the offset move would go outside the soft limits, and LinuxCNC shows an out-of-boundary warning without moving the motors. There is no stock mm/inch toggle here; use the **`UNITS MM`** / **`UNITS INCH`** User Button (slot 14). |
+| **`JOGGING` Panel** | Touch-friendly **`X± / Y± / Z±`** buttons. `setup-pack/` upgrades the six jog arrows to crisp **64×64 px phosphor-green touch buttons** with bold directional arrows and axis labels, and a bright pressed state. **Continuous vs. Step Increment** selector (`0.1 mm` / `1 mm` / `10 mm` or inch equivalents), and **Jog Speed** slider (`FAST` / `SLOW`). |
 | **`PREVIEW` Window** | Live 2D/3D toolpath plot showing the loaded `.ngc` file, real-time torch crosshair position, and **Pan / Zoom / Top-View / Clear-Backplot** buttons. |
 | **`CONTROL` / Job Bar** | **`OPEN`** (loads `.ngc` from `~/linuxcnc/nc_files`), **`CYCLE START`**, **`PAUSE`**, **`STOP`**, **`RUN FROM LINE`**, **`SINGLE CUT`** (straight line cut for trimming plate), and **`FRAME` / Dry-Run** (traces the job bounding box with torch off to verify sheet fit). |
 | **`MATERIAL` Selector** | Dropdown of your Powermax 45XP Material library—selecting a material immediately loads its **Pierce Height, Pierce Delay, Cut Height, Cut Feed Rate, THC Target Volts, and Kerf Width**. |
 | **`ARC` / `THC` Live Panel** | Real-time **`ARC VOLTAGE`** readout from your Mesa THCAD-10, THC Enable/Auto-Volts switches, and live indicator LEDs (**`ARC OK`**, **`THC ACTIVE`**, **`THC UP / DOWN`**, **`FLOAT`**, **`OHMIC`**, **`VOID / CORNER LOCK`**). |
-| **`USER BUTTONS` Strip** | 17 custom buttons in a paired 2-column layout (see table below): **`FULL SCREEN`** / **`EXIT`**, **`PROBE TEST`** / **`LASER HEIGHT`**, **`SINGLE CUT`** / **`NORMAL CUT`**, **`TORCH PULSE`** / **`FRAMING`**, **`CHANGE CONS`** / **`GOTO HOME`**, **`WATER UP`** / **`WATER DOWN`**, **`AUTO DRAIN`** / **`MM INCH`**, **`PARK`** / **`ARC MANUAL`**, and **`QT MANUAL`** alone on the bottom row. The unused **`OHMIC PROBE`** checkbox is hidden by `qtplasmac_custom.qss`. |
+| **`USER BUTTONS` Strip** | 18 custom buttons in a paired 2-column layout (see table below): **`FULL SCREEN`** / **`EXIT`**, **`PROBE TEST`** / **`LASER HEIGHT`**, **`SINGLE CUT`** / **`NORMAL CUT`**, **`TORCH PULSE`** / **`FRAMING`**, **`CHANGE CONS`** / **`GOTO HOME`**, **`WATER UP`** / **`WATER DOWN`**, **`AUTO DRAIN`** / **`UNITS MM`** ↔ **`UNITS INCH`**, **`PARK`** / **`ARC MANUAL`**, and **`QT MANUAL`** / **`TORCH MODE`** ↔ **`LASER MODE`** on the bottom row. The unused **`OHMIC PROBE`** checkbox is hidden by `qtplasmac_custom.qss`. |
 
 **Paired User Button Layout (installed by `setup-pack/install-pack.sh`):** QtPlasmaC 2.9.10 stores User Buttons in the machine preferences file **`<machine>.prefs`** (e.g., `qtplasmac-metric.prefs` in the simulator) under **`[BUTTONS]`**, as `n Name` / `n Code` pairs — **not** as `BUTTON_n_NAME` keys in the `.ini`. Close QtPlasmaC before editing the file by hand, because QtPlasmaC rewrites it on exit. A backslash in a name (`LASER\HEIGHT`) splits the label onto two lines.
 
@@ -237,13 +279,13 @@ QtPlasmaC is a **complete, turnkey plasma-cutting interface** shipped right insi
 | 4 | **`TORCH PULSE`** (slot 7) — `torch-pulse 0.5` | **`FRAMING`** (slot 8) — `framing` |
 | 5 | **`CHANGE CONS`** (slot 9) — `change-consumables` | **`GOTO HOME`** (slot 10) — `G53` rapid to the joint home position |
 | 6 | **`WATER UP`** (slot 11) — `toggle-halpin qtplasmac.ext_out_0` | **`WATER DOWN`** (slot 12) — `toggle-halpin qtplasmac.ext_out_1` |
-| 7 | **`AUTO DRAIN`** (slot 13) — `toggle-halpin qtplasmac.ext_out_2` | **`MM INCH`** (slot 14) — `%./dro_units.py` (toggles `G21`/`G20`) |
+| 7 | **`AUTO DRAIN`** (slot 13) — `toggle-halpin qtplasmac.ext_out_2` | **`UNITS MM`** ↔ **`UNITS INCH`** (slot 14) — `toggle-halpin qtplasmac.units_toggle`. The label shows the units in use: `user_periodic.py` relabels it from the interpreter units (`G21` = mm, `G20` = inch), and `dro_units.py --watch`, started by `arcrunner_postgui.hal`, switches `G21`/`G20` on each press while the machine is idle |
 | 8 | **`PARK`** (slot 15) — `G53` Z up, then X0 + Y near the back of the table | **`ARC MANUAL`** (slot 16) — `%./open_manual.py`: opens this manual (`ArcRunner_Manual.pdf`) in an on-top viewer inside QtPlasmaC, offline |
-| 9 | **`QT MANUAL`** (slot 17) — `user-manual`: opens the stock LinuxCNC QtPlasmaC documentation | *(empty)* |
+| 9 | **`QT MANUAL`** (slot 17) — `user-manual`: opens the stock LinuxCNC QtPlasmaC documentation | **`TORCH MODE`** ↔ **`LASER MODE`** (slot 18) — `toggle-halpin qtplasmac.laser_touch`. Each press flips the shared Torch/Laser mode latch in `arcrunner_postgui.hal`; `user_periodic.py` relabels the button to match the latch, and lights it up in Laser Mode. The same latch is used by the gamepad (Appendix A) |
 
 *(`u` = `[[#<_metric>*24.4+1]/25.4]` — a unit-safe multiplier that equals `1.0` in `G21` mm mode and `1/25.4` in `G20` inch mode, so `PARK`, `GOTO HOME`, and `LASER HEIGHT` land in the same physical spot in either mode. `PARK` coordinates are computed 5 mm inside the `[AXIS_Z]` / `[AXIS_Y]` `MAX_LIMIT` values. The unused stock `OHMIC TEST` button is dropped so `WATER UP` and `WATER DOWN` sit side by side.)*
 
-**Installing the theme, materials & buttons:** Copy `setup-pack` into the LightBurn share, close QtPlasmaC, then run `bash ~/linuxcnc/nc_files/LightBurn/setup-pack/install-pack.sh`. It backs up the existing material file, `.prefs`, INI files, `qtplasmac_custom.qss`, and `dro_units.py` (suffix `.bak-<timestamp>`), then installs the IBM Plex Sans / IBM Plex Mono / Oxanium fonts, the 49-entry Powermax 45XP metric material table, the `torban.ca` colors, the button layout above, and hides the unused **`OHMIC PROBE`** checkbox (`#label_67` / `#ohmic_probe_enable` in `qtplasmac_custom.qss`) since this table probes with the mechanical float switch. It also installs the 4-second ArcRunner ASCII boot splash (`arcrunner-splash.png`, listing contributors Torban Peterson, Cameron Eccleston, Jim Eccleston, and Shawn Christie; `[DISPLAY]` `INTRO_GRAPHIC` / `INTRO_TIME = 4`), the ArcRunner window and desktop icon (`arcrunner-icon.png`), the window title `[DISPLAY] TITLE = ArcRunner`, and full-screen startup (`DISPLAY = qtvcp -f ...`), plus the two helper scripts the new buttons run: `window_ctl.py` (**`FULL SCREEN`** / **`EXIT`**) and `open_manual.py` (**`ARC MANUAL`**), along with `ArcRunner_Manual.pdf` itself. To leave full-screen from the touchscreen, tap **`FULL SCREEN`**; with a keyboard, `Alt+F11` does the same. **Touchscreen tabs & jog arrows:** `torban_ca.qss` sets a `44px` minimum height on the bottom navigation tabs (`QTabBar::tab` — `MAIN`, `CONVERSATIONAL`, `PARAMETERS`, `SETTINGS`, `STATISTICS`) for easier touchscreen tapping. QtPlasmaC's directional `X± / Y± / Z±` jog arrows are fixed-size image assets, so the stylesheet cannot enlarge them; a handheld controller or wired MPG pendant is a practical alternative for frequent jogging (Appendix A).
+**Installing the theme, materials & buttons:** Copy `setup-pack` into the LightBurn share, close QtPlasmaC, then run `bash ~/linuxcnc/nc_files/LightBurn/setup-pack/install-pack.sh`. It backs up the existing material file, `.prefs`, INI files, `qtplasmac_custom.qss`, and `dro_units.py` (suffix `.bak-<timestamp>`), then installs the IBM Plex Sans / IBM Plex Mono / Oxanium fonts, the 49-entry Powermax 45XP metric material table, the `torban.ca` colors, the button layout above, and hides the unused **`OHMIC PROBE`** checkbox (`#label_67` / `#ohmic_probe_enable` in `qtplasmac_custom.qss`) since this table probes with the mechanical float switch. It also installs the 4-second ArcRunner ASCII boot splash (`arcrunner-splash.png`, listing contributors Torban Peterson, Cameron Eccleston, Jim Eccleston, and Shawn Christie; `[DISPLAY]` `INTRO_GRAPHIC` / `INTRO_TIME = 4`), the ArcRunner window and desktop icon (`arcrunner-icon.png`), the window title `[DISPLAY] TITLE = ArcRunner`, and full-screen startup (`DISPLAY = qtvcp -f ...`), plus the two helper scripts the new buttons run: `window_ctl.py` (**`FULL SCREEN`** / **`EXIT`**) and `open_manual.py` (**`ARC MANUAL`**), along with `ArcRunner_Manual.pdf` itself. To leave full-screen from the touchscreen, tap **`FULL SCREEN`**; with a keyboard, `Alt+F11` does the same. It also installs the dynamic-label helpers: `qtplasmac_custom.py` (creates the `qtplasmac.units_toggle` and `qtplasmac.laser_touch` button pins at startup), `user_periodic.py` (rewrites the slot 14 and slot 18 labels about every 100 ms), and `arcrunner_postgui.hal` (loaded by `POSTGUI_HALFILE`, keeps the shared Torch/Laser mode latch and starts `dro_units.py --watch`). **Touchscreen tabs & jog buttons:** `torban_ca.qss` sets a `44px` minimum height on the bottom navigation tabs (`QTabBar::tab` — `MAIN`, `CONVERSATIONAL`, `PARAMETERS`, `SETTINGS`, `STATISTICS`) for easier touchscreen tapping. `setup-pack/` also upgrades the six `X± / Y± / Z±` jog arrows to crisp **64×64 px phosphor-green touch buttons** with bold directional arrows and axis labels: `user_periodic.py` removes the stock `40×40` triangle icon and writes the arrow + axis label, and `torban_ca.qss` draws the square green buttons with a bright pressed state. The same stylesheet slightly reduces the font of `CONTINUOUS`, `FAST` and `SLOW` at the top of the `JOGGING` panel so those labels are no longer clipped. No QtPlasmaC system files are modified. A handheld controller or wired MPG pendant is still a handy alternative for frequent jogging (Appendix A).
 
 
 ---
@@ -912,8 +954,8 @@ printf '[Seat:*]\nautologin-user=%s\nautologin-user-timeout=0\n' "$USER" \
 ### 11.2 Working in Both Metric and Imperial
 Your machine runs natively in metric (`LINEAR_UNITS = mm` in `[TRAJ]`), which never prevents cutting imperial parts:
 - **G-Code Files:** LinuxCNC honors `G21` (millimeters) and `G20` (inches) automatically on the fly—you can run an inch `.ngc` file right after a metric `.ngc` file without changing any machine config.
-- **`MM INCH` User Button:** QtPlasmaC 2.9.10 has no stock mm/inch toggle on the `MAIN` screen. The custom **`MM INCH`** User Button (Row 7, right column — see Section 4.1) runs the small helper `dro_units.py`, which toggles the interpreter between `G21` (mm) and `G20` (inch) while the machine is idle; the DRO follows the interpreter units, so the `X / Y / Z` readout flips too. Loading or starting a program restores the units set by that G-code file.
-- **No rounding drift:** LinuxCNC always stores machine coordinates internally in the native units (`[TRAJ] LINEAR_UNITS = mm`). `MM INCH` only changes how the DRO displays numbers and how new MDI commands are read, so flipping back and forth never accumulates rounding error.
+- **`UNITS MM` / `UNITS INCH` User Button:** QtPlasmaC 2.9.10 has no stock mm/inch toggle on the `MAIN` screen. The custom **`UNITS MM`** / **`UNITS INCH`** User Button (slot 14, Row 7, right column — see Section 4.1) flips the `qtplasmac.units_toggle` pin; `dro_units.py --watch`, started by `arcrunner_postgui.hal`, sees that change and toggles the interpreter between `G21` (mm) and `G20` (inch) while the machine is idle; the DRO follows the interpreter units, so the `X / Y / Z` readout flips too. Loading or starting a program restores the units set by that G-code file.
+- **No rounding drift:** LinuxCNC always stores machine coordinates internally in the native units (`[TRAJ] LINEAR_UNITS = mm`). The units button only changes how the DRO displays numbers and how new MDI commands are read, so flipping back and forth never accumulates rounding error. The button label always shows the units currently in use (`UNITS MM` or `UNITS INCH`), even after a G-code file changes units.
 - **Material Table:** Keep all QtPlasmaC Material Table entries in **metric** (`mm` and `mm/min`) to match `LINEAR_UNITS = mm`; QtPlasmaC automatically converts feed rates and kerf values when a `G20` inch file runs.
 
 ### 11.3 LinuxCNC `.ini` Homing Settings for ClearPath Hardstop Homing
@@ -1049,7 +1091,7 @@ A wireless gamepad is an easy way to jog the ArcRunner from the table instead of
 
 **EasySMX X05 Pro trigger quirk:** reviews report an occasional spike to 100% on the analog triggers when they are in analog mode. This layout therefore uses the **digital shoulder bumpers (`LB` / `RB`)** as the dead-man buttons and never reads the analog triggers (`LT` / `RT`).
 
-**Why a handheld helps with jogging:** QtPlasmaC's `X+ / X− / Y+ / Y− / Z+ / Z−` jog arrows (and the Conversational shape icons) are **fixed-size image files**, so `torban_ca.qss` cannot enlarge them. (`torban_ca.qss` does make the bottom navigation tabs `MAIN` / `CONVERSATIONAL` / `PARAMETERS` / `SETTINGS` / `STATISTICS` taller, with `min-height: 44px`, for easier touchscreen tapping.) A handheld controller or a wired MPG pendant avoids small on-screen arrows altogether.
+**On-screen jog buttons:** `setup-pack/` upgrades QtPlasmaC's six `X+ / X− / Y+ / Y− / Z+ / Z−` jog arrows to **64×64 px phosphor-green touch buttons** with bold directional arrows and axis labels (Section 4.1), which makes touchscreen jogging easier than the stock `40×40` triangle icons. (`torban_ca.qss` does make the bottom navigation tabs `MAIN` / `CONVERSATIONAL` / `PARAMETERS` / `SETTINGS` / `STATISTICS` taller, with `min-height: 44px`, for easier touchscreen tapping.) A handheld controller or a wired MPG pendant avoids small on-screen arrows altogether.
 
 **Alternative — a wired MPG pendant:** A wired pendant with a real **normally-closed (NC) E-Stop contact** can put that contact in series with the `K_ESTOP` loop, giving a hardware E-Stop in your hand (a wireless pendant's E-Stop is only a software stop). A **24 V (5–24 V) MPG** can use the spare `TB5-1` / `TB5-2` inputs, which can act as MPG encoder inputs in process-data mode 2 (Section 7.4). **Do not** plan on the `TB3` encoder input for a 5 V handwheel: on this build the THCAD-10 already uses that encoder's A channel (`TB3-7` / `TB3-8`).
 
@@ -1076,7 +1118,8 @@ A wireless gamepad is an easy way to jog the ArcRunner from the table instead of
 - **Torch Mode** (after `LB + A`): you lined up with the **torch nozzle**, so `LB + X`, `LB + Y`, and `LB + Start` zero right where the nozzle is — no offset.
 - **Laser Mode** (after `LB + B`): you lined up with the **laser crosshair**, so the same zero buttons apply the saved `[LASER_OFFSET]` and put work zero under the laser.
 - Each mode button also shows an on-screen message (`MODE: TORCH` or `MODE: LASER`), and each zero shows what it zeroed under (e.g., `Zeroed X & Y under LASER`), so you always know which mode is active.
-- **At LinuxCNC startup the mode is Torch Mode** until you press `LB + B` once. If you normally line up with the laser, press `LB + B` after starting (it also lifts Z and moves the laser to the current work origin).
+- **Shared with the touchscreen:** `arcrunner_postgui.hal` owns the shared Torch/Laser mode latch, which drives `motion.digital-in-00`. The touchscreen **`TORCH MODE`** / **`LASER MODE`** button (slot 18) toggles that same latch, and gamepad `LB + A` / `LB + B` force it to Torch or Laser Mode, so the touchscreen button, its label and the gamepad always stay in sync. `gamepad_postgui.hal` must load **after** `arcrunner_postgui.hal`.
+- **At LinuxCNC startup the mode is Torch Mode** until you press `LB + B` once (or tap the touchscreen mode button). If you normally line up with the laser, press `LB + B` after starting (it also lifts Z and moves the laser to the current work origin).
 
 **Shuttle check with `LB + A` and `LB + B`:** Alternating them shuttles the head between torch-on-`(0, 0)` and laser-on-`(0, 0)`, so you can visually confirm the alignment whenever you like. Both moves use **`G90` (absolute)** coordinates rather than `G91` (incremental): each press goes to one fixed work position, so pressing the same button twice — or ten times — always ends at the same spot and can **never** step further and run away.
 
@@ -1257,7 +1300,9 @@ M2
 
 *How the zero files work: `M66 P0 L0` reads digital input 0 immediately (`L0` = no waiting) and stores it in `#5399`. That input is wired in Step 5 to the mode latch, so `#5399` is `1` in Laser Mode and `0` in Torch Mode. In Laser Mode the file runs `G10 L20 P0` with the saved laser offset, putting zero under the laser; in Torch Mode it runs `G10 L20 P0` with `0`, putting zero under the nozzle. **Replace the `0.0` / `50.0` offset values with your saved `[LASER_OFFSET]` values, in mm, keeping their signs.** The `o100` labels only mark the if/else block inside each file.*
 
-**Step 5 — Add the gamepad wiring to `custom_postgui.hal`.** This file runs after the QtPlasmaC screen starts (listed as `POSTGUI_HALFILE = custom_postgui.hal` in the `.ini`). Add the following blocks to the end of it. In HAL, a line starting with `#` is a comment.
+**Step 5 — Enable `gamepad_postgui.hal`.** `setup-pack/install-pack.sh` already copies the ready-made `gamepad_postgui.hal` into the configuration folder, but leaves it unloaded, because `loadusr -W hal_input` stops LinuxCNC from starting if the controller dongle is not plugged in. It also installs `arcrunner_postgui.hal` and loads it with `POSTGUI_HALFILE = arcrunner_postgui.hal`. To enable the gamepad, close LinuxCNC and, in the `.ini` `[HAL]` section, add `POSTGUI_HALFILE = gamepad_postgui.hal` **after** the existing `POSTGUI_HALFILE` lines, and in particular **after** `POSTGUI_HALFILE = arcrunner_postgui.hal`, because the gamepad file uses the mode latch that `arcrunner_postgui.hal` creates. Check that the controller name in the first block matches your controller (Step 2). The blocks below are the contents of `gamepad_postgui.hal`, for reference. In HAL, a line starting with `#` is a comment.
+
+**Shared Torch/Laser mode latch:** `arcrunner_postgui.hal` owns the shared mode latch (`arcrunner.mode`) and is the only file that drives `motion.digital-in-00`. The touchscreen slot 18 **`TORCH MODE`** / **`LASER MODE`** button toggles that latch, and gamepad `LB + A` / `LB + B` force it to Torch or Laser Mode, so the touchscreen button, its label and the gamepad stay in sync.
 
 ```hal
 # --- Gamepad: read the controller -------------------------------------
@@ -1272,7 +1317,6 @@ loadrt mux4     names=joy.speed-mux
 loadrt and2     names=joy.zero-x,joy.zero-y,joy.zero-xy,joy.goto-torch,joy.goto-laser
 loadrt deadzone names=joy.dz-x,joy.dz-y,joy.dz-z
 loadrt scale    names=joy.inv-y,joy.inv-z
-loadrt flipflop names=joy.laser-mode
 
 addf joy.speed-mux   servo-thread
 addf joy.dz-x        servo-thread
@@ -1285,10 +1329,9 @@ addf joy.zero-y      servo-thread
 addf joy.zero-xy     servo-thread
 addf joy.goto-torch  servo-thread
 addf joy.goto-laser  servo-thread
-addf joy.laser-mode  servo-thread
 ```
 
-*Loads the helper blocks: `mux4` picks one of four jog speeds, each `and2` requires two buttons at once (`LB` plus a button), each `deadzone` ignores tiny stick movements around center, each `scale` flips a stick's direction, and `flipflop` is the one-bit memory that holds Torch Mode (`0`) or Laser Mode (`1`). `addf` tells LinuxCNC to run each block every servo cycle; without it the block does nothing.*
+*Loads the helper blocks: `mux4` picks one of four jog speeds, each `and2` requires two buttons at once (`LB` plus a button), each `deadzone` ignores tiny stick movements around center, and each `scale` flips a stick's direction. The mode memory is not created here: it is the shared latch in `arcrunner_postgui.hal`. `addf` tells LinuxCNC to run each block every servo cycle; without it the block does nothing.*
 
 ```hal
 # --- Dead-man speed selection (LB = slow, RB = fast) ------------------
@@ -1343,33 +1386,31 @@ net joy-zero-xy    joy.zero-xy.out   => halui.mdi-command-02
 *Each `and2` turns on only when **both** `LB` (`joy-lb`) and its button are pressed, so a bare `X`, `Y`, or `Start` press does nothing. `LB + X`, `LB + Y`, and `LB + Start` run commands `00`–`02`, which call the zeroing subroutines. Those subroutines decide for themselves whether to apply the laser offset, based on the mode.*
 
 ```hal
-# --- LB + A / LB + B: shuttle moves and mode memory -------------------
+# --- LB + A / LB + B: shuttle moves and shared mode latch -------------
 net joy-lb          => joy.goto-torch.in0
 net joy-btn-a       input.0.btn-a      => joy.goto-torch.in1
 net joy-goto-torch  joy.goto-torch.out => halui.mdi-command-03
-net joy-goto-torch  => joy.laser-mode.reset
+net joy-goto-torch  => arcrunner-force-torch
 
 net joy-lb          => joy.goto-laser.in0
 net joy-btn-b       input.0.btn-b      => joy.goto-laser.in1
 net joy-goto-laser  joy.goto-laser.out => halui.mdi-command-04
-net joy-goto-laser  => joy.laser-mode.set
-
-net joy-laser-mode  joy.laser-mode.out => motion.digital-in-00
+net joy-goto-laser  => arcrunner-force-laser
 
 # --- Back / Select: pause ---------------------------------------------
 net joy-pause input.0.btn-select => halui.program.pause
 ```
 
-*`LB + A` turns on `joy.goto-torch`, which both runs command `03` (`goto_torch.ngc`) and resets the mode memory to `0` (Torch Mode). `LB + B` turns on `joy.goto-laser`, which runs command `04` (`goto_laser.ngc`) and sets the memory to `1` (Laser Mode). The memory keeps its value after the button is released. `joy.laser-mode.out` is connected to `motion.digital-in-00`, the LinuxCNC input that `M66 P0` reads, so the zeroing subroutines can see the mode. QtPlasmaC uses `motion.digital-in-03` for material-change confirmation, so leave that one alone; if `motion.digital-in-00` is already connected to something else in your config (check with `halcmd show pin motion.digital-in`), use a free input number and change `P0` in the three zero files to match. The mode memory starts at `0` (Torch Mode) every time LinuxCNC starts. `Back` / `Select` pauses a running program with no modifier. Nothing is connected to Cycle Start.*
+*`LB + A` turns on `joy.goto-torch`, which both runs command `03` (`goto_torch.ngc`) and forces the shared latch to Torch Mode through `arcrunner-force-torch`. `LB + B` turns on `joy.goto-laser`, which runs command `04` (`goto_laser.ngc`) and forces the latch to Laser Mode through `arcrunner-force-laser`. The latch (`arcrunner.mode`, created by `arcrunner_postgui.hal`) keeps its value after the buttons are released, and the touchscreen `TORCH MODE` / `LASER MODE` button toggles the same latch. `arcrunner_postgui.hal` connects the latch to `motion.digital-in-00`, the LinuxCNC input that `M66 P0` reads, so the zeroing subroutines can see the mode. Do not connect anything else to `motion.digital-in-00` here, because a HAL input pin can only have one writer. QtPlasmaC uses `motion.digital-in-03` for material-change confirmation, so leave that one alone; if `motion.digital-in-00` is already connected to something else in your config (check with `halcmd show pin motion.digital-in`), use a free input number and change `P0` in the three zero files to match. The mode memory starts at `0` (Torch Mode) every time LinuxCNC starts. `Back` / `Select` pauses a running program with no modifier. Nothing is connected to Cycle Start.*
 
 **Step 6 — Check the pin names, then test safely.** Start LinuxCNC with the dongle plugged in. In a terminal:
 
 ```bash
 halcmd show pin input.0
-halcmd show pin joy.laser-mode
+halcmd show pin arcrunner.mode
 ```
 
-*The first command lists the pins `hal_input` created. Confirm `input.0.btn-tl`, `btn-tr`, `btn-a`, `btn-b`, `btn-x`, `btn-y`, `btn-start`, `btn-select`, `abs-x-position`, `abs-y-position`, and `abs-ry-position` exist; if your controller names one differently (some report the right stick's vertical axis as `abs-rz`), change that name in `custom_postgui.hal`. The second shows the mode memory: `out` should be `FALSE` at startup, `TRUE` after `LB + B`, and `FALSE` again after `LB + A`.*
+*The first command lists the pins `hal_input` created. Confirm `input.0.btn-tl`, `btn-tr`, `btn-a`, `btn-b`, `btn-x`, `btn-y`, `btn-start`, `btn-select`, `abs-x-position`, `abs-y-position`, and `abs-ry-position` exist; if your controller names one differently (some report the right stick's vertical axis as `abs-rz`), change that name in `gamepad_postgui.hal`. The second shows the shared mode latch: `out` should be `FALSE` at startup, `TRUE` after `LB + B`, and `FALSE` again after `LB + A`.*
 
 For the first test, turn the **plasma cutter off**, home the machine, and check: sticks alone do nothing; `LB` + left stick creeps X/Y in the expected directions; `RB` + stick moves fast; `LB` + right stick moves Z; `LB + A` and `LB + B` lift Z before moving X/Y. Then run the Sharpie `+` trust test from A.3.
 
@@ -1515,6 +1556,24 @@ If you ever want live per-axis motor load/torque gauges inside LinuxCNC **withou
 ## Appendix D: Optional Pressurized Sub-Tank Water-Table Level Control
 
 Even with 3-channel sequential ClearPath Enable wired on `TB6-18`–`TB6-20`, your Mesa 7I76E still has **23 spare 24 V inputs** and **12 spare 24 V outputs** available—plenty of room to add an air-pressurized sub-tank that raises and lowers the water level cleanly with **no sludge-clogged water pump**.
+
+
+### Water Table Fill Volume Quick Reference (Metric / Imperial)
+
+Full geometry, displacement and air-gap details are in Section 1, *Water Table Dimensions, Displacement & Fill Volume*.
+
+| Item | 4'×4' ArcRunner (Measured) | 5'×10' (Area-Scaled Estimate) |
+|---|---|---|
+| **Pan** | `1359 × 1359 mm` (`53.5" × 53.5"`), `78 mm` (`3.07"`) deep, plus `25.4 mm` (`1"`) center drain drop | Same `78 mm` depth; scaled by area `2.87×`–`3.125×` |
+| **Slats / holders** | `17×` 3/16" (`4.73 mm`) slats, tops `88.9 mm` (`3.5"`) above floor; `3×` slotted `3" × 3" × 7 mm` angle rails | Not yet measured |
+| **Working fill** (`10–15 mm` below rim) | **`~121–130 L`** (`32.0–34.3 US gal` / `26.6–28.5 Imp gal`) | **`~350–405 L`** (`92–107 US gal` / `77–89 Imp gal`) |
+| **Working-fill water weight** | **`~121–130 kg`** (`267–287 lbs`) | **`~350–405 kg`** (`770–893 lbs`) |
+| **Brimful** (`78 mm`) | **`~147 L`** (`38.8 US gal` / `32.3 Imp gal`), `~147 kg` (`324 lbs`) | **`~420–460 L`** (`111–122 US gal` / `92–101 Imp gal`), `~420–460 kg` (`926–1,014 lbs`) |
+| **Wet bed load** (water + slats & rails) | `~220–230 kg` (`~485–505 lbs`) at working fill; slats & rails `~99 kg` (`~218 lbs`) | — |
+| **Target air gap (45XP)** | `16–21 mm` (`5/8"–13/16"`) below underside of sheet | Same air gap |
+| **Recommended sub-tank** | **45–55 US gal (`~170–210 L`)** | **120–150 US gal (`~450–570 L`)**, single tank or linked drums |
+| **Evaporation reserve** | `~20–30 L` (`5–8 US gal`) extra in the sub-tank (15–25% above working fill) | 15–25% above working fill |
+| **Connecting hose** | `~1–2 L` — inconsequential | `~1–2 L` — inconsequential |
 
 ### Recommended Pneumatic & Electrical Architecture
 - **Hold-to-Adjust Analog Level Control (2× `2/2` Normally-Closed 24 V DC Solenoid Valves):**
