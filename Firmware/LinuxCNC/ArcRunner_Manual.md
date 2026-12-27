@@ -283,7 +283,9 @@ The preview draws the loaded program: cut paths, rapid moves, the table outline,
 
 ![Laser Crosshair (Cyan) in the Preview in LASER MODE, 50 mm Toward +Y from the Torch Marker](qtplasmac-ui/v22/panel_laser_crosshair_v22.png)
 
-The preview controls are the small column of buttons between the preview and the `BUTTONS` panel (left column of the picture in Section 4.1.5):
+The preview controls are the small column of buttons between the preview and the `BUTTONS` panel:
+
+![Preview Controls: T, P and Z Views, Pan Arrows, Zoom + / −, and C (Clear Live Plot)](qtplasmac-ui/v22/panel_preview_controls_v22.png)
 
 | Button | What it does |
 |---|---|
@@ -313,6 +315,8 @@ When no program is loaded, the preview shows the whole table whatever view is se
 
 #### 4.1.4 ARC and OVERRIDE, CONTROL, SENSOR and THC
 
+![SENSOR Panel (FLOAT, OHMIC and BREAK LEDs) and THC Panel (ENABLE, UP / DOWN, ENABLED and ACTIVE)](qtplasmac-ui/v22/panel_sensor_thc_v22.png)
+
 | Control | What it does |
 |---|---|
 | **Arc voltage** (large number under `ARC`) | The arc voltage measured by the Mesa THCAD-10. |
@@ -332,7 +336,7 @@ The unused **`OHMIC PROBE`** checkbox is hidden by `torban.ca` styling, because 
 
 #### 4.1.5 BUTTONS Panel: EDIT, MDI and the User Buttons
 
-![Preview Controls, BUTTONS Panel, and the SENSOR, THC and JOGGING Panels in TORCH MODE](qtplasmac-ui/v22/panel_buttons_jogging_v22.png)
+![BUTTONS Panel in TORCH MODE: EDIT, MDI, and the User Buttons from FULL SCREEN / EXIT through ARC MANUAL / QT MANUAL](qtplasmac-ui/v22/panel_buttons_only_v22.png)
 
 **`EDIT`** opens the G-code editor for the loaded program. **`MDI`** opens Manual Data Input: an entry box and the MDI history appear over the G-code listing so you can type a command. While MDI is open the button reads **`MDI CLOSE`**.
 
@@ -366,6 +370,8 @@ The coordinates in `SAFE PARK` and `GOTO HOME` are multiplied by `[[#<_metric>*2
 - If the laser path is longer than the axis travel, the dialog says that moving the part cannot make laser framing fit.
 
 #### 4.1.6 JOGGING Panel
+
+![JOGGING Panel: CONTINUOUS / Step Drop-Down, FAST / SLOW, and the X, Y and Z Jog Buttons](qtplasmac-ui/v22/panel_jogging_v22.png)
 
 | Control | What it does |
 |---|---|
