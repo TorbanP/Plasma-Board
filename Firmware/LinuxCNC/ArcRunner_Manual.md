@@ -285,6 +285,7 @@ The preview draws the loaded program: cut paths, rapid moves, the table outline,
 
 The preview controls are the small column of buttons between the preview and the `BUTTONS` panel:
 
+:::side-layout preview
 ![Preview Controls: T, P and Z Views, Pan Arrows, Zoom + / −, and C (Clear Live Plot)](qtplasmac-ui/v22/panel_preview_controls_v22.png)
 
 | Button | What it does |
@@ -295,6 +296,7 @@ The preview controls are the small column of buttons between the preview and the
 | **`→` `←` `↑` `↓`** | Pan the view right, left, up or down. |
 | **`+` / `-`** | Zoom in / zoom out. |
 | **`C`** | Clears the live plot (the line that traces where the torch has actually been). |
+:::
 
 When no program is loaded, the preview shows the whole table whatever view is selected.
 
@@ -336,6 +338,7 @@ The unused **`OHMIC PROBE`** checkbox is hidden by `torban.ca` styling, because 
 
 #### 4.1.5 BUTTONS Panel: EDIT, MDI and the User Buttons
 
+:::side-layout buttons
 ![BUTTONS Panel in TORCH MODE: EDIT, MDI, and the User Buttons from FULL SCREEN / EXIT through ARC MANUAL / QT MANUAL](qtplasmac-ui/v22/panel_buttons_only_v22.png)
 
 **`EDIT`** opens the G-code editor for the loaded program. **`MDI`** opens Manual Data Input: an entry box and the MDI history appear over the G-code listing so you can type a command. While MDI is open the button reads **`MDI CLOSE`**.
@@ -352,6 +355,7 @@ Below them are 16 user buttons in 8 rows of 2, installed by `setup-pack/install-
 | 6 | **`WATER UP`** (slot 11) — toggles `qtplasmac.ext_out_0`, the water-table fill valve output. | **`WATER DOWN`** (slot 12) — toggles `qtplasmac.ext_out_1`, the drain/vent valve output. |
 | 7 | **`AUTO DRAIN`** (slot 13) — toggles `qtplasmac.ext_out_2`, automatic water-table drain at the end of a job (Appendix D). | **`TORCH MODE`** ↔ **`LASER MODE`** (slot 14) — toggles the shared Torch/Laser mode latch in `arcrunner_postgui.hal`. The label follows the latch, and the button lights up in Laser Mode. The gamepad uses the same latch (Appendix A). |
 | 8 | **`ARC MANUAL`** (slot 15) — opens this manual (`ArcRunner_Manual.pdf`) in a viewer on top of ArcRunner. | **`QT MANUAL`** (slot 16) — opens the built-in LinuxCNC QtPlasmaC documentation. |
+:::
 
 Slot 17 is **`GOTO HOME`**, which is shown in the DRO bar (Section 4.1.7). Slots 18–20 are empty and hidden. **`LASER HEIGHT`** has been removed, and **`UNITS MM`** / **`UNITS INCH`** has moved to the DRO bar.
 
@@ -371,6 +375,7 @@ The coordinates in `SAFE PARK` and `GOTO HOME` are multiplied by `[[#<_metric>*2
 
 #### 4.1.6 JOGGING Panel
 
+:::side-layout jog
 ![JOGGING Panel: CONTINUOUS / Step Drop-Down, FAST / SLOW, and the X, Y and Z Jog Buttons](qtplasmac-ui/v22/panel_jogging_v22.png)
 
 | Control | What it does |
@@ -380,6 +385,7 @@ The coordinates in `SAFE PARK` and `GOTO HOME` are multiplied by `[[#<_metric>*2
 | **`Y+` / `Y-`** | Jog Y toward the back (`+Y`) / toward the front (`-Y`). |
 | **`X-` / `X+`** | Jog X left (`-X`) / right (`+X`). |
 | **`Z+` / `Z-`** | Jog Z up (`+Z`) / down (`-Z`). |
+:::
 
 The six jog buttons are 64×64 px touch buttons with an arrow and the axis name. **When a cut is paused, the `CUT RECOVERY` panel replaces `JOGGING`** (Section 4.6).
 
