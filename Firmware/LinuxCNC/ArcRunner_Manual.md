@@ -1,5 +1,5 @@
 # ArcRunner — CNC Plasma Table Manual
-**Version 2.2 (2026-12-27) — ArcRunner 4'×4' CNC Plasma Table (Hypertherm Powermax 45XP) — Torban Peterson**
+**Version 2.3 (2026-12-27) — ArcRunner 4'×4' CNC Plasma Table (Hypertherm Powermax 45XP) — Torban Peterson**
 *Controller: Lenovo ThinkCentre M720q • Motion: Mesa 7I76E Rev B + THCAD-10 • Drives: 4× Teknic ClearPath-SD • Plasma: Hypertherm Powermax 45XP*
 
 ---
@@ -73,6 +73,7 @@
 | **v2.0** | 2026-12-27 | Major Operator-First restructure (Daily Operation, Interface Walkthrough, Cut Charts & Troubleshooting moved to Part I; Wiring, ClearPath, OS/LinuxCNC Install & Commissioning in Part II; Appendices cleanly lettered A→F with Physical Wiring Diagrams last as Appendix F; every major section starts on a fresh page). Section and appendix numbers in the earlier rows of this table are the numbers used at the time of that revision. |
 | **v2.1** | 2026-12-27 | Added water table geometry, displacement, fill-volume and water-weight tables: the measured 4'×4' pan (Section 1) plus a 5'×10' area-scaled estimate, with connecting-hose and sub-tank evaporation-reserve notes, and a quick-reference table in Appendix D. Synced Section 4, Section 11.2 and Appendix A with the current `setup-pack/`: dynamic-label **`UNITS MM`** / **`UNITS INCH`** (slot 14) and **`TORCH MODE`** / **`LASER MODE`** (slot 18) toggle buttons, the shared Torch/Laser mode latch in `arcrunner_postgui.hal`, `gamepad_postgui.hal` loading after it, and the 64×64 px phosphor-green touch jog buttons. |
 | **v2.2** | 2026-12-27 | Corrected the sample `[LASER_OFFSET]` to `X 0.0`, `Y -50.0 mm`. A laser mounted `50 mm` in `+Y` from the torch is stored as `Y = -50.0`, because QtPlasmaC stores the machine move that brings the laser over the torch spot. Updated the matching examples in Section 2.2, the DRO table, Appendix A.3, Appendix A.4, and the checklist. The gamepad laser subroutines now read the saved `[LASER_OFFSET]` instead of hardcoded numbers. Also updated the `MAIN` screen documentation (Section 4.1) to the finished layout, with new TORCH MODE and LASER MODE screenshots and a control-by-control reference: `BOX FRAME` / `BAND FRAME` with the `TORCH` / `LASER` third line, `CHANGE TIP`, `SAFE PARK`, `GOTO HOME` and `UNITS MM` / `UNITS INCH` in the DRO bar, `LASER HEIGHT` removed, the `G-Code` drop folder instead of `LightBurn`, the laser crosshair in the preview, the laser framing out-of-bounds dialog (`USE TORCH` frames with the torch for that run only and leaves `LASER MODE` on), `arcrunner_frame_test.ngc` with `M190` material selection, the ArcRunner shutdown prompt, and the realtime-delay warning hidden on virtual machines only. |
+| **v2.3** | 2026-12-27 | Added automatic plasma duty-cycle limiting (`duty_cycle.py` + HAL pre-pierce gate in `arcrunner_postgui.hal`, rolling 10-minute arc-on window for Powermax 45XP with status bar indicator and auto-resuming pre-pierce cooldown in Section 4.1.11). Added tip-change consumable reset prompts (`tip_change.py`) after `CHANGE TIP` returns and at `CYCLE START`, with screenshots and mid-job baseline rules (Sections 4.1.3, 4.1.5, and 6.2). Replaced the old first-enable ClearPath-SD homing and `timedelay` enable sequence with on-demand hardstop rehoming (`clearpath_rehome.comp`, `clearpath_rehome.hal`, `arcrunner_homing.ini`, `User Seeks Home` + `Upon Every Enable`, `45 Hz` ASG-Position with Measured Torque HLFB, Z-safety interlock, two-press rehome, and automatic unhoming on power loss or fault) across Sections 4.1.7, 7.4, 8, 11.1, 11.3, Appendix C, and Appendix E. Corrected E-stop wording everywhere (`[GUI_OPTIONS] Estop type = 0` indicator only; `F1` does nothing; clear E-stop by releasing the physical mushroom E-stop button to re-energize `K_ESTOP`). |
 
 ---
 
@@ -187,7 +188,7 @@ Never waste time squaring a heavy `4' × 4'` sheet by hand on the water table:
 
 ## 3. LightBurn → QtPlasmaC Workflow & Tailscale File Sharing
 
-> **No SheetCAM Needed:** LightBurn natively exports clean G-code that QtPlasmaC runs directly, including lead-ins, kerf offset, and inner-first cut ordering.
+> **Direct G-Code Export:** LightBurn natively exports clean G-code that QtPlasmaC runs directly, including lead-ins, kerf offset, and inner-first cut ordering.
 
 ### 3.1 LightBurn Custom GCode Device Setup
 1. In LightBurn, open **Devices → Create Manually → Custom GCode**.
@@ -306,9 +307,9 @@ When no program is loaded, the preview shows the whole table whatever view is se
 
 | Control | What it does |
 |---|---|
-| **`ESTOP`** | Shows the E-stop state. On this setup (`Estop type = 0` in the prefs file) it is an **indicator only**; use the hardware E-stop button to stop the machine. |
-| **`POWER`** | Turns machine power on so LinuxCNC can control the drives, and off again. Pressing and holding `POWER` for more than two seconds brings up the shutdown prompt. |
-| **`CYCLE START`** | Starts the loaded program. |
+| **`ESTOP`** | Shows the E-stop state. On this setup (`[GUI_OPTIONS] Estop type = 0` in the prefs file) it is an **indicator only** and keyboard `F1` does nothing. Pressing the physical mushroom E-stop button breaks `K_ESTOP`, which independently cuts ClearPath `Enable−` and Torch Start Relay `K1` in hardware and drops `TB6-5` (`IN4`) to `0 V`. To clear E-stop, twist/pull the physical mushroom E-stop button back out so `K_ESTOP` re-energizes and `TB6-5` returns `HIGH`, then press **`POWER`** (or `F2`). |
+| **`POWER`** | Turns machine power on (`F2`) so LinuxCNC can control the drives, and off again. Turning power off (or any E-stop or motor fault) automatically unhomes all axes (`VOLATILE_HOME = 1`). Pressing and holding `POWER` for more than two seconds brings up the shutdown prompt. |
+| **`CYCLE START`** | Starts the loaded program. On a live cut from idle, ArcRunner asks **“Was the tip changed before this job?”** (`YES` resets consumable totals and starts, `NO` [default] starts without resetting, `CANCEL` does not start; skipped on dry runs, run-from-line, and `CYCLE RESUME` — see Section 6.2). |
 | **`CYCLE PAUSE`** | Pauses the running program. While paused it changes to **`CYCLE RESUME`** and flashes; press it again to carry on. |
 | **`CYCLE STOP`** | Stops a running or paused program, and also stops a probe test, framing, a single cut, or a torch pulse started while paused. |
 | **`FEED` slider** | Feed-rate override for cutting moves, shown as a percentage (`100%` = programmed feed). The label flashes when it is not 100%; tap the **`FEED`** label to return to 100%. |
@@ -351,7 +352,7 @@ Below them are 16 user buttons in 8 rows of 2, installed by `setup-pack/install-
 | 2 | **`PROBE TEST`** (slot 3) — `probe-test 10`: probes the sheet and holds the torch at pierce height for 10 s without firing. The button counts down; press it again to stop early. | **`TORCH PULSE`** (slot 4) — `torch-pulse 0.5`: pulses the torch on for 0.5 s. If you release the button before the countdown completes, the torch turns off when the countdown completes. Holding the button past the countdown keeps the torch on until you release it. Pressing the button again during the countdown turns the torch off. Needs `TORCH ON` `ENABLE` on. |
 | 3 | **`SINGLE CUT`** (slot 5) — opens the Single Cut dialog for one straight cut without a G-code file. | **`NORMAL CUT`** (slot 6) — switches between normal cutting and **`PIERCE ONLY`** (pierce, no cutting move). The label reads `PIERCE ONLY` while that mode is on. |
 | 4 | **`BOX FRAME`** (slot 7) — `framing f1000 usecurrentzheight`: traces the rectangle around the loaded program with the torch off, at `1000 mm/min` (`39.4 in/min`), keeping the current Z height. | **`BAND FRAME`** (slot 8) — traces a rubber-band outline (the tightest outline) around the cut paths of the loaded program, with the same framing feed and Z behaviour. If the outline cannot be built, it traces the box instead and shows a message. |
-| 5 | **`CHANGE TIP`** (slot 9) — `change-consumables X100 Y100 F3000`: while a program is paused, moves the torch to absolute machine coordinates `X 100`, `Y 100 mm` (`3.94 in`) at `3000 mm/min` (`118.1 in/min`) so you can change consumables. To return to the previous position: press `CHANGE TIP` again (the program stays paused), press `CYCLE RESUME` (the torch returns and the program resumes), or press `CYCLE STOP` (the torch returns and the program is aborted). | **`SAFE PARK`** (slot 10) — raises Z to machine `Z 95 mm` (`3.74 in`), then moves to machine `X 0`, `Y 1195 mm` (`47.05 in`) at the back of the table, out of the way for loading sheets. |
+| 5 | **`CHANGE TIP`** (slot 9) — `change-consumables X100 Y100 F3000`: while a program is paused, moves the torch to absolute machine coordinates `X 100`, `Y 100 mm` (`3.94 in`) at `3000 mm/min` (`118.1 in/min`) so you can change consumables. To return: press `CHANGE TIP` again (stays paused), `CYCLE RESUME`, or `CYCLE STOP` (aborts). Once the torch is back, the **TIP CHANGE** dialog asks whether to reset consumable totals (`RESET TOTALS` / `KEEP TOTALS`, default `KEEP TOTALS`). If you returned with `CYCLE RESUME`, the job stays paused until you answer so the torch cannot fire first (Section 6.2). | **`SAFE PARK`** (slot 10) — raises Z to machine `Z 95 mm` (`3.74 in`), then moves to machine `X 0`, `Y 1195 mm` (`47.05 in`) at the back of the table, out of the way for loading sheets. |
 | 6 | **`WATER UP`** (slot 11) — toggles `qtplasmac.ext_out_0`, the water-table fill valve output. | **`WATER DOWN`** (slot 12) — toggles `qtplasmac.ext_out_1`, the drain/vent valve output. |
 | 7 | **`AUTO DRAIN`** (slot 13) — toggles `qtplasmac.ext_out_2`, automatic water-table drain at the end of a job (Appendix D). | **`TORCH MODE`** ↔ **`LASER MODE`** (slot 14) — toggles the shared Torch/Laser mode latch in `arcrunner_postgui.hal`. The label follows the latch, and the button lights up in Laser Mode. The gamepad uses the same latch (Appendix A). |
 | 8 | **`ARC MANUAL`** (slot 15) — opens this manual (`ArcRunner_Manual.pdf`) in a viewer on top of ArcRunner. | **`QT MANUAL`** (slot 16) — opens the built-in LinuxCNC QtPlasmaC documentation. |
@@ -401,19 +402,21 @@ The six jog buttons are 64×64 px touch buttons with an arrow and the axis name.
 | **File name / `OPEN`** | The middle of the bar shows the loaded file name. Tap it to open the file browser over the preview, starting in `~/linuxcnc/nc_files`. Tap it again to close the browser. |
 | **`RELOAD`** | Reloads the current program from disk, for example after editing it. |
 | **G-code listing** | The loaded program with line numbers. The current line is highlighted while it runs. |
-| **`HOME ALL`** | Homes all axes in the `HOME_SEQUENCE` order (Z first, then X, then Y1/Y2 together). The label always reads `HOME ALL`. Pressing it again when all axes are homed unhomes all axes. |
+| **`HOME ALL`** | Homes all axes in `HOME_SEQUENCE` order (Z up to its top stop first, then X left, then tandem Y1+Y2 front together). The label always reads `HOME ALL`. If every axis is already homed, the first press unhomes all axes and a second press rehomes them. |
 | **`GOTO HOME`** (slot 17) | Rapids to the joint home positions: machine `X 0`, `Y 0`, `Z 95 mm` (`3.74 in`) on the simulator. It is enabled only when the machine is on, idle and homed. |
 | **`WCS G54`** | Shows the active work coordinate system. Tap to choose another (`G54`–`G59.3`). |
 | **`UNITS MM` / `UNITS INCH`** | Switches the DRO and jog units between millimetres (`G21`) and inches (`G20`). The label shows the units in use and lights up in inches. The switch happens while the machine is on and idle (Section 11.2). |
 | **`CAMERA`** | Opens the camera view over the preview, for setting an origin with or without rotation. Shown only when a camera offset is saved. The simulator has one saved (`[CAMERA_OFFSET]` `X 25.0`), so `CAMERA` is visible in the screenshots. |
 | **`LASER`** | Starts QtPlasmaC's laser sheet alignment: the label steps through **`MARK EDGE`** and **`SET ORIGIN`**, and the saved `[LASER_OFFSET]` is applied when the origin is set (Section 2.2). Shown only when a non-zero `[LASER_OFFSET]` is saved. |
 | **`X0Y0`** | Sets the current torch position as work `X0 Y0`. |
-| **`HOME`** (per axis) | Homes that axis. The label always reads `HOME`. Pressing it again when that axis is homed unhomes that axis. |
+| **`HOME`** (per axis) | Homes that axis on demand (`HOME Y` rehomes tandem Y1+Y2 together). **Rehoming an already-homed axis takes two presses:** the first press unhomes it, and the second press homes it. Solo `HOME X` or `HOME Y` is blocked with a warning if Z is unhomed or below `-5.0 mm` (`-0.20 in`). |
 | **Axis letter** (`X`, `Y`, `Z`) | Names the axis. It is dimmed until that axis is homed. |
 | **Readout** | The axis position in the current work coordinate system, in mm or inches. |
 | **`0`** (per axis) | Drop-down: **Zero** (set this axis to zero), **Set** (type a value), **Divide By 2** (halve the displayed value), **Set To Last** (return to the previous value). |
 
 The five buttons `GOTO HOME`, `WCS`, `UNITS`, `CAMERA` and `LASER` are the same width, sit edge to edge, and line up with the coordinate boxes below them.
+
+**Homing safety rules on the real machine:** Turning `POWER` (`F2`) on energizes all four ClearPath-SD motors stationary—nothing moves until you tap **`HOME ALL`** or a per-axis **`HOME`** button. Before an axis is homed, its ClearPath motor holds at the reduced **Homing Torque Limit** (`15–20%`), so always home before jogging or cutting. Any power loss, E-stop, `POWER` off, or motor fault automatically unhomes all axes (`VOLATILE_HOME = 1`). See Section 11.3 for full details.
 
 #### 4.1.8 Frame Test Program: `arcrunner_frame_test.ngc`
 
@@ -431,7 +434,7 @@ F#<_hal[plasmac.cut-feed-rate]>
 
 ![Bottom Navigation Tabs and Status Bar](qtplasmac-ui/v22/panel_tabs_status_v22.png)
 
-The tabs **`MAIN`**, **`CONVERSATIONAL`**, **`PARAMETERS`**, **`SETTINGS`** and **`STATISTICS`** switch screens. The status bar under them shows messages on the left, including **“ERROR SENT TO MACHINE LOG”** when an error is logged (see the `STATISTICS` tab). On the right it shows the active tool (**`TOOL: TORCH`**) and the active **`G-CODES`** and **`M-CODES`**.
+The tabs **`MAIN`**, **`CONVERSATIONAL`**, **`PARAMETERS`**, **`SETTINGS`** and **`STATISTICS`** switch screens. The status bar under them shows messages on the left, including **“ERROR SENT TO MACHINE LOG”** when an error is logged (see the `STATISTICS` tab). Immediately to the left of **`TOOL: TORCH`** sits the live **plasma duty-cycle indicator** (Section 4.1.11), followed on the right by **`TOOL: TORCH`**, **`G-CODES`**, and **`M-CODES`**.
 
 #### 4.1.10 Shutdown Prompt and Simulator Messages
 
@@ -439,8 +442,30 @@ Closing ArcRunner with **`EXIT`**, the window close button, or a long press on *
 
 On a virtual machine only, the **“Unexpected realtime delay”** warning is hidden, because such delays are normal in a simulator. On the real M720q the warning is still shown.
 
+#### 4.1.11 Plasma Duty-Cycle Limiter (`duty_cycle.py`)
 
-**Installing the theme, materials & buttons:** Copy `setup-pack` into the **`G-Code`** drop folder, close ArcRunner, then run `bash ~/linuxcnc/nc_files/G-Code/setup-pack/install-pack.sh`. That command runs the installer script with `bash`; the installer does all the copying and backs up what it replaces. It backs up the existing material file, `.prefs`, INI files, `qtplasmac_custom.qss`, and `dro_units.py` (suffix `.bak-<timestamp>`), then installs the IBM Plex Sans / IBM Plex Mono / Oxanium fonts, the 49-entry Powermax 45XP metric material table, the `torban.ca` colors, the button layout above, the sample laser offset `X 0.0` / `Y -50.0 mm`, and hides the unused **`OHMIC PROBE`** checkbox (`#label_67` / `#ohmic_probe_enable` in `qtplasmac_custom.qss`) since this table probes with the mechanical float switch. It also installs the 4-second ArcRunner ASCII boot splash (`arcrunner-splash.png`, listing contributors Torban Peterson, Cameron Eccleston, Jim Eccleston, and Shawn Christie; `[DISPLAY]` `INTRO_GRAPHIC` / `INTRO_TIME = 4`), the ArcRunner window and desktop icon (`arcrunner-icon.png`), the window title `[DISPLAY] TITLE = ArcRunner`, and full-screen startup (`DISPLAY = qtvcp -f ...`), plus the two helper scripts the new buttons run: `window_ctl.py` (**`FULL SCREEN`** / **`EXIT`**) and `open_manual.py` (**`ARC MANUAL`**), along with `ArcRunner_Manual.pdf` itself. To leave full-screen from the touchscreen, tap **`FULL SCREEN`**; with a keyboard, `Alt+F11` does the same. It also installs the dynamic-label helpers: `qtplasmac_custom.py` (creates the `qtplasmac.units_toggle` and `qtplasmac.laser_touch` button pins at startup), `user_periodic.py` (rewrites the `TORCH MODE` / `LASER MODE` and `UNITS MM` / `UNITS INCH` labels and the `BOX FRAME` / `BAND FRAME` third line about every 100 ms, moves `GOTO HOME` and the units button into the DRO bar, and draws the laser crosshair), `arcrunner_postgui.hal` (loaded by `POSTGUI_HALFILE`, keeps the shared Torch/Laser mode latch and starts `dro_units.py --watch`), and `band_frame.py` (the `BAND FRAME` button's placeholder command). It also copies the frame test program `arcrunner_frame_test.ngc` into `~/linuxcnc/nc_files`. **Touchscreen tabs & jog buttons:** `torban_ca.qss` sets a `44px` minimum height on the bottom navigation tabs (`QTabBar::tab` — `MAIN`, `CONVERSATIONAL`, `PARAMETERS`, `SETTINGS`, `STATISTICS`) for easier touchscreen tapping. `setup-pack/` also upgrades the six `X± / Y± / Z±` jog arrows to crisp **64×64 px phosphor-green touch buttons** with bold directional arrows and axis labels: `user_periodic.py` removes the stock `40×40` triangle icon and writes the arrow + axis label, and `torban_ca.qss` draws the square green buttons with a bright pressed state. The same stylesheet slightly reduces the font of `CONTINUOUS`, `FAST` and `SLOW` at the top of the `JOGGING` panel so those labels are no longer clipped. No QtPlasmaC system files are modified. A handheld controller or wired MPG pendant is still a handy alternative for frequent jogging (Appendix A).
+ArcRunner automatically protects the Hypertherm Powermax 45XP from overheating by tracking **actual arc-on time over a rolling 10-minute (`600 s`) window**. History is saved in `arcrunner_duty_history.json` inside the LinuxCNC config directory, so recent cutting still counts across LinuxCNC restarts.
+
+![Bottom Status Bar Duty-Cycle Indicator Left of TOOL: TORCH (45 A, 30% Used, 1:30 of 5:00 Rolling Allowance)](duty-cycle-screenshots/duty_indicator_main_bar.png)
+
+| Powermax 45XP Cut Current (200–240 V 1-ph, 40 °C / 104 °F) | Rated Duty Cycle | Max Arc-On Time in Any Rolling 10:00 Window |
+|---|---|---|
+| **`≤ 32 A`** | `100%` | `10:00` (continuous) |
+| **`33 – 41 A`** *(uses 41 A rating)* | `60%` | `6:00` |
+| **`42 – 45 A`** *(uses 45 A rating; also default if `CUT_AMPS` is missing)* | `50%` | `5:00` |
+
+Between rated points, `duty_cycle.py` conservatively uses the **next higher rated point's lower duty cycle**. If a material entry has no valid amperage, it defaults to **`45 A` (`50%`)**.
+
+- **Status Bar Readout (left of `TOOL:`):** Displays selected amps, percentage of allowance used, `used/allowance` (`M:SS/M:SS`), and a compact progress bar. The bar is phosphor green below `80%`, turns amber as a warning at `80%` and above, and switches to a bright amber **`DUTY COOLDOWN M:SS`** countdown banner while holding between cuts. Hovering shows a tooltip with the cutter rating, remaining allowance, and next cut estimate.
+- **Automatic Pre-Pierce Hold (Never Mid-Cut):** Before each pierce, `duty_cycle.py` estimates the next cut's arc-on time from the loaded G-code, material pierce/puddle/end delays, and current feed override. If starting that cut would exceed the 10-minute allowance, the HAL pre-pierce gate in `arcrunner_postgui.hal` (`qtplasmac.duty_hold`) holds motion at the next pierce point **with the torch off**. Once enough earlier arc-on time ages out of the rolling 10-minute window, the hold clears and cutting resumes automatically. A cut already in progress is never interrupted.
+- **Operator Controls During Cooldown:**
+  - **`CYCLE STOP`** cancels the job and clears the cooldown hold immediately.
+  - **`CYCLE PAUSE`** pressed manually during a cooldown switches the readout to `[PAUSED]` and keeps the job paused after cooldown finishes until you press `CYCLE RESUME`.
+  - **Dry runs** (`TORCH ON ENABLE` off) neither consume duty cycle nor trigger cooldown holds.
+- **Single Cut Longer Than the Whole Allowance:** If one continuous cut is longer than the entire rolling allowance (for example, a 6-minute cut at `45 A` where the allowance is `5:00`), ArcRunner waits for **full recovery** (rolling window drained), logs a warning in the machine log, and then runs the cut through without mid-cut interruption.
+- **Editing Ratings for Another Plasma Cutter:** To adapt the limiter for a different power source (such as the future 5'×10' table), edit `CUTTER_NAME`, `WINDOW_SEC`, `DEFAULT_AMPS`, and `DUTY_RATINGS` at the top of `duty_cycle.py`.
+
+**Installing the theme, materials & buttons:** Copy `setup-pack` into the **`G-Code`** drop folder, close ArcRunner, then run `bash ~/linuxcnc/nc_files/G-Code/setup-pack/install-pack.sh`. That command runs the installer script with `bash`; the installer does all the copying and backs up what it replaces. It backs up the existing material file, `.prefs`, INI files, `qtplasmac_custom.qss`, and `dro_units.py` (suffix `.bak-<timestamp>`), then installs the IBM Plex Sans / IBM Plex Mono / Oxanium fonts, the 49-entry Powermax 45XP metric material table, the `torban.ca` colors, the button layout above, the sample laser offset `X 0.0` / `Y -50.0 mm`, and hides the unused **`OHMIC PROBE`** checkbox (`#label_67` / `#ohmic_probe_enable` in `qtplasmac_custom.qss`) since this table probes with the mechanical float switch. It also installs the 4-second ArcRunner ASCII boot splash (`arcrunner-splash.png`, listing contributors Torban Peterson, Cameron Eccleston, Jim Eccleston, and Shawn Christie; `[DISPLAY]` `INTRO_GRAPHIC` / `INTRO_TIME = 4`), the ArcRunner window and desktop icon (`arcrunner-icon.png`), the window title `[DISPLAY] TITLE = ArcRunner`, and full-screen startup (`DISPLAY = qtvcp -f ...`), plus the two helper scripts the new buttons run: `window_ctl.py` (**`FULL SCREEN`** / **`EXIT`**) and `open_manual.py` (**`ARC MANUAL`**), along with `ArcRunner_Manual.pdf` itself. To leave full-screen from the touchscreen, tap **`FULL SCREEN`**; with a keyboard, `Alt+F11` does the same. It also installs the ArcRunner Python and HAL helpers: `qtplasmac_custom.py` (creates `qtplasmac.units_toggle`, `qtplasmac.laser_touch`, and `qtplasmac.duty_hold` pins and initializes `duty_cycle.py` and `tip_change.py` at startup), `user_periodic.py` (updates the dynamic button labels, DRO bar layout, laser crosshair, duty-cycle limiter, and tip-change watcher about every 100 ms), `duty_cycle.py` (rolling 10-minute plasma duty-cycle limiter), `tip_change.py` (consumable reset prompts), `arcrunner_postgui.hal` (loaded by `POSTGUI_HALFILE`, runs the shared Torch/Laser mode latch, starts `dro_units.py --watch`, and wires the duty-cycle pre-pierce gate including `loadrt timedelay names=arcrunner.duty-hold-delay`), and `band_frame.py`. It also copies `arcrunner_frame_test.ngc` into `~/linuxcnc/nc_files`, and copies the real-machine rehoming files (`clearpath_rehome.comp`, `clearpath_rehome.hal`, `arcrunner_homing.ini`, `clearpath_msp_settings.md`) into the config folder without enabling them so simulator configs keep working. **Touchscreen tabs & jog buttons:** `torban_ca.qss` sets a `44px` minimum height on the bottom navigation tabs (`QTabBar::tab` — `MAIN`, `CONVERSATIONAL`, `PARAMETERS`, `SETTINGS`, `STATISTICS`) for easier touchscreen tapping. `setup-pack/` also upgrades the six `X± / Y± / Z±` jog arrows to crisp **64×64 px phosphor-green touch buttons** with bold directional arrows and axis labels: `user_periodic.py` removes the stock `40×40` triangle icon and writes the arrow + axis label, and `torban_ca.qss` draws the square green buttons with a bright pressed state. The same stylesheet slightly reduces the font of `CONTINUOUS`, `FAST` and `SLOW` at the top of the `JOGGING` panel so those labels are no longer clipped. No QtPlasmaC system files are modified. A handheld controller or wired MPG pendant is still a handy alternative for frequent jogging (Appendix A).
 
 
 ### 4.2 How QtPlasmaC Controls Torch Height (IHS Touch-Off & Cut Cycle)
@@ -660,10 +685,16 @@ Extracted directly from the **Powermax 45XP Operator Manual (809240, Section 11,
 | **Swirl Ring** (`220857` 45A / `220947` FineCut) | Interior surface, gas holes, inner O-ring & overall length | Replace if interior is worn, gas holes are blocked, inner O-ring is cracked, or **overall length is less than `30.5 mm` (`1.2 in`)**. **Do NOT apply grease or lubricant to the swirl ring O-ring!** |
 | **Torch O-Ring** | Cracks, wear, or dryness | If dry, apply a **thin film of silicone lubricant** to the O-ring and threads (shiny, no excess buildup). Replace if cracked or worn. |
 
-### 6.2 Tracking Consumable Life in QtPlasmaC (`STATISTICS` Tab & `Change Consumables`)
-- **Built-In `STATISTICS` Tab:** QtPlasmaC automatically logs **Pierce Count**, **Torch-On / Cut Time**, **Cut Length**, and **Run Time** directly from LinuxCNC signals (no serial link to the 45XP needed), showing both the current job and a persistent running total.
-- **Resetting & Swapping:** Each running total has a **`RESET`** button (stored in plain text inside `qtplasmac.prefs` under `[STATISTICS]`). Note that QtPlasmaC keeps **one shared running total** (not separate buckets for 45 A Standard vs FineCut), so treat it as a machine hour/pierce meter or reset it when installing a fresh primary consumable set.
-- **Mid-Sheet Swaps:** Tap QtPlasmaC's built-in **`CHANGE TIP`** button (the QtPlasmaC change-consumables function) while paused mid-job—the gantry automatically parks the torch at an easy-to-reach corner for safe replacement, then returns to the exact pause coordinate to resume cutting.
+### 6.2 Tracking Consumable Life in QtPlasmaC (`STATISTICS` Tab & Tip-Change Prompts)
+- **Built-In `STATISTICS` Tab:** QtPlasmaC automatically logs **Pierce Count**, **Torch-On / Cut Time**, **Cut Length**, **Probe Time**, and **Program Run Time** directly from LinuxCNC signals (no serial link to the 45XP needed), showing both the current job and a persistent running total (stored in plain text inside `qtplasmac-metric.prefs` under `[STATISTICS]`). Note that QtPlasmaC keeps **one shared running total** (not separate buckets for 45 A Standard vs FineCut), so reset it whenever you install a fresh consumable set.
+- **Automatic Tip-Change Reset Prompts (`tip_change.py`):** ArcRunner prompts you to reset the consumable life totals at the two moments when tips actually get swapped, so you do not have to remember to open the `STATISTICS` tab:
+  1. **After `CHANGE TIP` returns:** Tap **`CHANGE TIP`** while paused mid-job to park the torch at machine `X 100`, `Y 100 mm` (`3.94 in`) for a safe swap. When you bring the torch back—by pressing **`CHANGE TIP`** again, **`CYCLE RESUME`**, or **`CYCLE STOP`**—the **`TIP CHANGE`** dialog shows the current totals and offers **`RESET TOTALS`** or **`KEEP TOTALS`** (default **`KEEP TOTALS`**). If you brought the torch back with **`CYCLE RESUME`**, the job stays paused until you answer the prompt so the torch cannot fire before you choose.
+  2. **At `CYCLE START`:** When starting a live job from idle, the **`CYCLE START`** dialog asks **“Was the tip changed before this job?”** with **`YES`** (resets totals and starts), **`NO`** (default; starts without resetting), and **`CANCEL`** (does not start). This prompt is automatically skipped for **dry runs** (`TORCH ON ENABLE` off), **run-from-line** restarts, and **`CYCLE RESUME`**.
+- **What Resets (and Mid-Job Accounting):** Choosing **`RESET TOTALS`** or **`YES`** clears **only** the four consumable counters—**Pierce count**, **Torch on time**, **Cut time**, and **Cut length**—leaving Probe Time and Program Run Time untouched, and records the reset in the machine log. If you reset in the middle of a job, `tip_change.py` saves the current job's baseline in `[ARCRUNNER_TIP]` inside the prefs file so that when the job finishes, only the pierces, time, and length cut *after* the reset are added to the running totals.
+
+![TIP CHANGE Prompt After the Torch Returns from CHANGE TIP (Default: KEEP TOTALS)](tip-change-screenshots/change_tip_reset_prompt.png)
+
+![CYCLE START Prompt Before Starting a Live Job (Default: NO; CANCEL Does Not Start)](tip-change-screenshots/cycle_start_tip_prompt.png)
 
 ### 6.3 Cut Quality Troubleshooting & Quick Reference
 
@@ -884,9 +915,9 @@ Every screw of every Mesa 7I76E terminal block is listed below, one row per scre
 | `TB6-15` | `IN14` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sinking field input (field supply `5–32 V`; reads `HIGH` at ~60% of field voltage).</span> |
 | `TB6-16` | `IN15` | <span class="spare">Spare</span> | <span class="spare-spec">Leave empty. 24 V sinking field input (field supply `5–32 V`; reads `HIGH` at ~60% of field voltage).</span> |
 | **`TB6-17`** | `OUT0` | **Torch Start (`K1`)** | `TB6-17` → `K_ESTOP` Contact 2 (`21→24`) → `K1` Coil `A1` (`A2→0 V`, `1N4004` diode) |
-| **`TB6-18`** | `OUT1` | **Z ClearPath Enable** | `TB6-18` → **Z** ClearPath Pin 4 (`ENA+`); homes Z up out of the way **FIRST** on `F2` |
-| **`TB6-19`** | `OUT2` | **X ClearPath Enable** | `TB6-19` → **X** ClearPath Pin 4 (`ENA+`); homes X **SECOND** after Z clears |
-| **`TB6-20`** | `OUT3` | **Y1+Y2 Tandem Enable** | `TB6-20` → **both Y1 & Y2** ClearPath Pin 4 (`ENA+`) tied together; homes gantry **THIRD** |
+| **`TB6-18`** | `OUT1` | **Z ClearPath Enable** | `TB6-18` → **Z** ClearPath Pin 4 (`ENA+`); driven by `clearpath_rehome.hal` (`50 ms` low pulse re-arms Z homing on demand) |
+| **`TB6-19`** | `OUT2` | **X ClearPath Enable** | `TB6-19` → **X** ClearPath Pin 4 (`ENA+`); driven by `clearpath_rehome.hal` (`50 ms` low pulse re-arms X homing on demand) |
+| **`TB6-20`** | `OUT3` | **Y1+Y2 Tandem Enable** | `TB6-20` → **both Y1 & Y2** ClearPath Pin 4 (`ENA+`) tied together; driven by `clearpath_rehome.hal` (`50 ms` low pulse re-arms tandem Y homing) |
 | **`TB6-21`** | `OUT4` | **Optional: Water Up** | *Optional (Appendix D):* `WATER UP` solenoid valve — pressurizes the sub-tank to raise the water. Otherwise spare. 24 V sourcing (high-side) field output, `350 mA` max per output (`60 mA` for inductive loads without a flyback diode); `1.4 A` max per 8-output driver chip. |
 | **`TB6-22`** | `OUT5` | **Optional: Water Down** | *Optional (Appendix D):* `WATER DOWN` vent solenoid valve — lowers/drains the water (also used by `AUTO DRAIN`). Otherwise spare. 24 V sourcing (high-side) field output, `350 mA` max per output (`60 mA` for inductive loads without a flyback diode); `1.4 A` max per 8-output driver chip. |
 | `TB6-23` | `OUT6` | **Optional / Reserved (Future A-Axis Rotary Pipe Cutter)** | *Optional / Reserved (Appendix B):* future A-axis ClearPath `Enable+`; its `Enable−` returns through `K_ESTOP`, matching Z/X/Y1+Y2. Unused spare until the rotary attachment is added. 24 V sourcing (high-side) field output, `350 mA` max per output (`60 mA` for inductive loads without a flyback diode); `1.4 A` max per 8-output driver chip. |
@@ -914,16 +945,23 @@ Teknic's **ClearPath MSP** software (`Teknic_ClearPath_MSP_v2.0.145.zip`, alread
    - Select **Step and Direction** mode.
    - Set **Input Resolution** to **`1600 steps/rev`** (recommended starting balance of speed and resolution; see Section 9.1 for `800` and `6400` options).
    - Verify **RAS** (Regressive Auto-Spline) smoothing is at Teknic's default for plasma gantry work.
-3. **Hardstop Homing Configuration:**
-   - Open **Homing Setup** and enable **Hardstop Homing**.
-   - Set **Homing Occurs:** **`Upon First Enable Only`** *(NOT "Upon Every Enable")*.
-     - *Why:* When LinuxCNC toggles `F2` (Machine Power) or recovers from a soft pause, `TB6-18`/`19`/`20` (`OUT1`–`OUT3`) toggle ClearPath Enable. **"Upon First Enable Only"** guarantees the gantry **never** attempts a surprise mid-sheet re-home. To force a fresh hardstop home, simply cycle the 75 V DC motor supply (and logic backup if fitted).
-   - Set **Homing Direction** toward each axis's physical hardstop (`Z` = UP toward top stop; `X` = left/home stop; `Y1` & `Y2` = front/home stops — verify both `Y1` and `Y2` drive in the *same physical direction* toward the front stops!).
-   - Set a **conservative Homing Torque Limit** (e.g., `15–20%`) and **low Homing Speed / Acceleration** for safe, gentle contact against the hardstops.
-   - Set a small **Home Offset** (e.g., `3–5 mm` / `0.12–0.20 in`) so the axis backs cleanly off the hardstop once homed.
-4. **HLFB Configuration (Day 1 Default):**
-   - Open **`Advanced → HLFB Configuration`** and set **HLFB Mode = `Servo On`**.
-   - In `Servo On` mode, the motor closes its HLFB output whenever enabled and healthy, and opens it immediately on any shutdown, following error, over-temp, or jam. Wired to `TB6-6`–`TB6-9` (`IN5`–`IN8`), LinuxCNC instantly halts motion and kills the torch if any single axis faults. *(See Appendix C if you ever want to switch HLFB to `Measured Torque` PWM monitoring later.)*
+3. **Hardstop Homing Configuration (`User Seeks Home` + `Upon Every Enable`):**
+   - Open **Homing Setup** and enable **Hard Stop Homing**.
+   - Select **Manual Homing (`User Seeks Home`)** *(NOT Automatic Hard Stop Homing)*.
+     - *Why:* In **`User Seeks Home`** mode, turning Machine Power (`F2`) ON energizes all four motors and **holds them completely stationary** — nothing moves unexpectedly after power-up or an E-Stop. When you press **`HOME ALL`** or an individual axis **`HOME`** button in QtPlasmaC, LinuxCNC drives the axis gently into its hardstop at `HOME_SEARCH_VEL`, ClearPath detects the hardstop at reduced torque, rolls back holding torque, and signals completion over HLFB.
+   - Set **Homing Occurs:** **`Upon Every Enable`**.
+     - *Why:* Because homing only moves when LinuxCNC actively sends search steps, `Upon Every Enable` lets LinuxCNC re-arm any axis on demand by briefly pulsing its split Enable output (`OUT1`–`OUT3`) low for `50 ms` whenever you press **`HOME ALL`** or a per-axis **`HOME`** button — without cycling the 75 V DC supply.
+   - Set **Homing Direction** toward each axis's physical hardstop (`Z` = UP toward top stop; `X` = left/`X−` stop; `Y1` & `Y2` = front/`Y−` stops).
+     - **Tandem `Y1`/`Y2` Warning:** Because `Y1` and `Y2` sit on opposite sides of the gantry, driving both toward the front stops usually requires **opposite shaft rotation directions** (`CW` vs. `CCW`). Always verify direction with pinions disengaged first!
+   - Set a **conservative Homing Torque Limit** (start at **`15%`**; raise only to `20–25%` if rail friction causes false early trips) so hardstop contact is gentle and never skips pinion teeth or twists the gantry bridge.
+   - Leave **Max Travel From Home** set to **`0`** (disabled) so LinuxCNC's soft limits remain the single source of truth.
+   - **Precision Homing** and **Physical Home Clearance:** Teknic's manual describes both for ClearPath's own automatic homing moves, and does not state whether they affect **`User Seeks Home`** (where LinuxCNC provides the motion and LinuxCNC's `HOME_OFFSET` sets the backoff distance). Leave them at Teknic's defaults unless testing on the real machine shows otherwise. *(If Precision Homing is enabled, Teknic requires clicking **`Clear Calibration…`** in MSP if a motor is ever uncoupled, a pinion jumps a tooth, or a hardstop shifts by more than `±0.5` rev.)*
+4. **HLFB Configuration (`ASG-Position with Measured Torque`, `45 Hz`):**
+   - Open **`Advanced → HLFB Configuration`** and set **HLFB Mode = `ASG-Position with Measured Torque`** *(or `ASG-Position Latched with Measured Torque`)* with a **`45 Hz`** carrier frequency.
+   - *Why `45 Hz` instead of `482 Hz` or `Servo On`:* LinuxCNC's `1 kHz` servo thread samples a `45 Hz` carrier (`22.2 ms` period) cleanly (~22 samples per cycle). This single wire per motor (`TB6-6`–`TB6-9`, `IN5`–`IN8`) gives **both**:
+     - **Exact homing-completion feedback:** While searching toward the hardstop, HLFB outputs `45 Hz` PWM. The instant ClearPath detects the hardstop and folds back torque, HLFB goes **steady `HIGH` (100%)** — telling LinuxCNC the hardstop is found.
+     - **Real-time servo fault detection (even mid-cut):** If any motor faults or shuts down (following error, over-temp, jam, power loss), HLFB drops to **steady `LOW` (0%)** and LinuxCNC trips `amp-fault` within `65 ms`, halting motion and killing the torch.
+     - **Bonus:** Live smoothed HLFB duty cycle is exposed on `clearpath-rehome.0.<axis>-duty` for optional QtPlasmaC motor-load gauges (Appendix C).
 5. **Loaded Auto-Tune & Backup:**
    - With the motor **coupled to the real gantry/Z mechanics** (belts tensioned, pinions engaged on racks, torch mounted on Z), run **ClearPath Auto-Tune** in MSP. *(For tandem `Y1`/`Y2`, uncouple or follow Teknic's dual-motor gantry tuning procedure so the two motors do not fight each other during the tuning sweep.)*
    - Save each motor's finished config file (`X.mtr`, `Y1.mtr`, `Y2.mtr`, `Z.mtr`) into `Plasma-Board/Firmware/LinuxCNC/` for backup.
@@ -1099,9 +1137,9 @@ printf '[Seat:*]\nautologin-user=%s\nautologin-user-timeout=0\n' "$USER" \
    - `TB6 IN1` → `Plasma: Float Switch`
    - `TB6 IN2` & `TB6 IN3` → `Plasma: Breakaway` (OR-ed in HAL so either crash sensor trips)
    - `TB6 IN4` → `External E-Stop`
-   - `TB6 IN5..IN8` → `X/Y1/Y2/Z Amp Fault` (ClearPath HLFB; invert pin `-not` because `Servo On` is `HIGH = OK`, `LOW = Fault`)
+   - `TB6 IN5..IN8` → **Leave unassigned in `pncconf`** (ClearPath HLFB `45 Hz` ASG-MT; wired by `clearpath_rehome.hal` in Section 11.3 to decode both hardstop home-switch and amp-fault signals)
    - `TB6 OUT0` → `Plasma: Torch On`
-   - `TB6 OUT1` / `OUT2` / `OUT3` → **3-Channel Sequential ClearPath Enable** (`OUT1` = Z, `OUT2` = X, `OUT3` = Y1+Y2; driven via HAL `timedelay` in Section 11.3, with shared `Enable−` return gated by `K_ESTOP`)
+   - `TB6 OUT1` / `OUT2` / `OUT3` → **Leave unassigned in `pncconf`** (3-channel split ClearPath Enable: `OUT1` = Z, `OUT2` = X, `OUT3` = Y1+Y2; driven by `clearpath_rehome.hal` in Section 11.3, with shared `Enable−` return gated by `K_ESTOP`. Do **not** add separate `timedelay` enable blocks, because `arcrunner_postgui.hal` already loads `timedelay` for the duty-cycle limiter and LinuxCNC allows only one `loadrt timedelay` per configuration.)
    - `TB3 Encoder 0` → `Plasma: Arc Voltage (THCAD)`
 
 ### 11.2 Working in Both Metric and Imperial
@@ -1111,8 +1149,30 @@ Your machine runs natively in metric (`LINEAR_UNITS = mm` in `[TRAJ]`), which ne
 - **No rounding drift:** LinuxCNC always stores machine coordinates internally in the native units (`[TRAJ] LINEAR_UNITS = mm`). The units button only changes how the DRO displays numbers and how new MDI commands are read, so flipping back and forth never accumulates rounding error. The button label always shows the units currently in use (`UNITS MM` or `UNITS INCH`), even after a G-code file changes units.
 - **Material Table:** Keep all QtPlasmaC Material Table entries in **metric** (`mm` and `mm/min`) to match `LINEAR_UNITS = mm`; QtPlasmaC automatically converts feed rates and kerf values when a `G20` inch file runs.
 
-### 11.3 LinuxCNC `.ini` Homing Settings for ClearPath Hardstop Homing
-Because the ClearPath-SD drives perform their own physical hardstop homing automatically on the first `F2` Enable after DC power-up, configure LinuxCNC for **immediate homing** (no switch search):
+### 11.3 LinuxCNC Homing Configuration for On-Demand ClearPath Hardstop Rehoming
+
+With ClearPath-SD configured for **`User Seeks Home` (Manual Hard Stop Homing)**, **`Upon Every Enable`**, and **`ASG-Position with Measured Torque` (`45 Hz`)**, LinuxCNC uses its **built-in standard homing state machine** paired with the `clearpath_rehome.comp` realtime HAL component (included in `setup-pack/`). No custom `HOMEMOD`, no LinuxCNC system-file edits, and no `timedelay` enable sequence are needed—removing the old `timedelay` enables also avoids conflicting with the `timedelay` loaded by `arcrunner_postgui.hal` for the duty-cycle limiter.
+
+`install-pack.sh` copies `clearpath_rehome.comp`, `clearpath_rehome.hal`, `arcrunner_homing.ini`, and `clearpath_msp_settings.md` into your config folder **without enabling them**, so simulator configs (which have no `hm2_7i76e` pins) keep working untouched. Activate them on the real M720q / Mesa 7I76E machine with the steps below.
+
+#### 1. Compile and Install `clearpath_rehome.comp` (One-Time Setup)
+
+```bash
+# Change into the real machine's LinuxCNC configuration folder containing clearpath_rehome.comp.
+cd ~/linuxcnc/configs/<your-config>
+
+# Translate clearpath_rehome.comp into C, compile it as a realtime HAL module,
+# and install clearpath_rehome.so into LinuxCNC's modules directory so any config
+# can load it with loadrt. "sudo" runs it with administrator rights, which writing
+# to the system modules directory requires.
+sudo halcompile --install clearpath_rehome.comp
+```
+
+*(Re-run the same `sudo halcompile --install` command if you ever upgrade LinuxCNC.)*
+
+#### 2. Required `.ini` Homing Settings (Metric + Imperial Reference)
+
+Apply the joint and axis settings from `arcrunner_homing.ini` to your real machine `.ini` file (imperial equivalents shown in comments; divide mm values by `25.4` if using an imperial `.ini`):
 
 ```ini
 [TRAJ]
@@ -1121,69 +1181,106 @@ LINEAR_UNITS = mm
 ANGULAR_UNITS = degree
 NO_FORCE_HOMING = 0
 
-# Z Axis (Joint 3) — Homes first (Sequence 0)
+[HAL]
+# Load clearpath_rehome.hal AFTER your pncconf HAL file, qtplasmac_comp.hal, and custom.hal:
+HALFILE = clearpath_rehome.hal
+
+# Z Axis (Joint 3) — Homes FIRST (Sequence 0), UP toward top hardstop
 [JOINT_3]
+MIN_LIMIT = -100.0         # Imperial: -3.937 in
+MAX_LIMIT = 0.0
 HOME = 0.0
-HOME_OFFSET = 0.0
-HOME_SEARCH_VEL = 0.0
-HOME_LATCH_VEL = 0.0
+HOME_OFFSET = 3.0          # Top hardstop is +3.0 mm (+0.118 in) above Z=0
+HOME_SEARCH_VEL = 15.0     # Search UP toward top hardstop (15 mm/s / 0.59 in/s)
+HOME_LATCH_VEL = -2.0      # Back off DOWN to latch exact position (-2 mm/s / -0.08 in/s)
+HOME_FINAL_VEL = 15.0
+HOME_USE_INDEX = NO
 HOME_SEQUENCE = 0
+VOLATILE_HOME = 1          # Unhome automatically whenever power/Enable drops
 
-# X Axis (Joint 0) — Homes second (Sequence 1)
+# X Axis (Joint 0) — Homes SECOND (Sequence 1), LEFT toward X- hardstop
 [JOINT_0]
+MIN_LIMIT = 0.0
+MAX_LIMIT = 1220.0         # Imperial: 48.031 in
 HOME = 0.0
-HOME_OFFSET = 0.0
-HOME_SEARCH_VEL = 0.0
-HOME_LATCH_VEL = 0.0
+HOME_OFFSET = -4.0         # Physical hardstop is -4.0 mm (-0.157 in) past X=0
+HOME_SEARCH_VEL = -25.0    # Search toward X- hardstop (-25 mm/s / -0.98 in/s)
+HOME_LATCH_VEL = 3.0       # Back off away from hardstop (3 mm/s / 0.12 in/s)
+HOME_FINAL_VEL = 25.0
+HOME_USE_INDEX = NO
 HOME_SEQUENCE = 1
+VOLATILE_HOME = 1
 
-# Tandem Y1 & Y2 (Joints 1 & 2) — Negative sequence (-2) synchronizes tandem gantry
+```
+
+Tandem Y joints and matching axis limits (adjust one Y joint's `HOME_OFFSET` by `±0.1–1.0 mm` to fine-square the gantry):
+
+```ini
+# Tandem Y1 & Y2 (Joints 1 & 2) — Homes THIRD (Sequence -2), synchronized
+# Adjust one joint's HOME_OFFSET by +/- 0.1..1.0 mm to fine-square the gantry.
 [JOINT_1]
+MIN_LIMIT = 0.0
+MAX_LIMIT = 1220.0
 HOME = 0.0
-HOME_OFFSET = 0.0
-HOME_SEARCH_VEL = 0.0
-HOME_LATCH_VEL = 0.0
+HOME_OFFSET = -4.0
+HOME_SEARCH_VEL = -25.0
+HOME_LATCH_VEL = 3.0
+HOME_FINAL_VEL = 25.0
+HOME_USE_INDEX = NO
 HOME_SEQUENCE = -2
+VOLATILE_HOME = 1
 
 [JOINT_2]
+MIN_LIMIT = 0.0
+MAX_LIMIT = 1220.0
 HOME = 0.0
-HOME_OFFSET = 0.0
-HOME_SEARCH_VEL = 0.0
-HOME_LATCH_VEL = 0.0
+HOME_OFFSET = -4.0
+HOME_SEARCH_VEL = -25.0
+HOME_LATCH_VEL = 3.0
+HOME_FINAL_VEL = 25.0
+HOME_USE_INDEX = NO
 HOME_SEQUENCE = -2
+VOLATILE_HOME = 1
+
+# Keep [AXIS_X], [AXIS_Y], and [AXIS_Z] MIN_LIMIT / MAX_LIMIT equal to their joints.
+[AXIS_X]
+MIN_LIMIT = 0.0
+MAX_LIMIT = 1220.0
+
+[AXIS_Y]
+MIN_LIMIT = 0.0
+MAX_LIMIT = 1220.0
+
+[AXIS_Z]
+MIN_LIMIT = -100.0
+MAX_LIMIT = 0.0
 ```
+
+> **Why `VOLATILE_HOME = 1` and Automatic Unhoming Are Required:** Whenever Machine Power (`F2`) turns off, E-Stop trips, or a motor fault cuts power, the axes can drift while de-energized and ClearPath re-arms Manual Homing on the next Enable. `VOLATILE_HOME = 1`—backed by `clearpath_rehome` pulsing `halui.machine.off` if motion disables while any joint is still marked homed (such as after a motor fault)—guarantees that **any power loss or motor fault automatically unhomes all axes**, so `NO_FORCE_HOMING = 0` requires a clean rehome before cutting again.
 
 > **Power-Up Safety — Mesa 7I76E Boots Locked OFF (Zero Glitching):**
-> Unlike hobby microcontrollers, the Mesa 7I76E's 24 V field I/O boots in a **latched startup fault state with all 16 outputs forced OFF** until LinuxCNC connects over Ethernet and explicitly clears it. A **50 ms hardware watchdog** immediately drops all outputs OFF if LinuxCNC freezes or Ethernet disconnects. Nothing moves on cabinet power-up until you clear E-Stop (`F1`) and press Machine Power (`F2`).
+> The Mesa 7I76E's 24 V field I/O boots in a **latched startup fault state with all 16 outputs forced OFF** until LinuxCNC connects over Ethernet and clears it, backed by a **50 ms hardware watchdog**. Because `[GUI_OPTIONS] Estop type = 0`, the on-screen `ESTOP` widget is an **indicator only** and `F1` does nothing. Nothing moves on cabinet power-up until you release the physical mushroom E-stop button (re-energizing `K_ESTOP` and bringing `TB6-5` `HIGH`), press **`POWER`** (`F2`), and explicitly tap **`HOME ALL`** (or an individual **`HOME`** button).
 
-**HAL Snippet — Sequential Hardstop Homing (`Z → X → Y1+Y2`) on `F2`:**
-Add these lines to your `custom.hal` so pressing `F2` enables Z first (lifting the torch safely out of the way), waits `4 s` for Z to finish hardstop homing, enables X, waits `6 s` for X, and then enables tandem Y1+Y2 together (adjust delays to match your measured homing times):
+#### 3. How `clearpath_rehome.hal` Works
 
-```hal
-# Sequential ClearPath Enable: Z (OUT1) -> +4s X (OUT2) -> +10s Y1+Y2 (OUT3)
-loadrt timedelay names=ena-delay-x,ena-delay-y
-addf ena-delay-x servo-thread
-addf ena-delay-y servo-thread
+`clearpath_rehome.hal` loads `clearpath_rehome` on `servo-thread` and connects:
+- **`OUT1`–`OUT3` (`TB6-18..20`):** Split ClearPath Enable outputs (`Z`, `X`, and tandem `Y1+Y2`). Turning `POWER` (`F2`) ON enables all four motors stationary; pressing `HOME ALL` or a per-axis `HOME` button pulses only that axis's Enable `LOW` for `50 ms` to re-arm ClearPath Manual Homing (shorter than LinuxCNC's `100 ms` homing delay, so Enable is back ON before the search move begins).
+  - **Possible Z Drop During the `50 ms` Disable:** While Z Enable is off for `50 ms`, a non-self-locking Z leadscrew/ballscrew can drop slightly under gravity. Watch Z during the first rehome on the real machine and note any drop.
+- **`IN5`–`IN8` (`TB6-6..9`):** ClearPath `45 Hz` ASG-MT HLFB inputs, decoded into:
+  - **`joint.N.home-sw-in`:** Held `FALSE` while idle (so a stationary motor's steady `HIGH` HLFB never causes a false switch). Asserted only during LinuxCNC's search state (`home-state = 7`) after `250 ms` blanking once HLFB stays steady `HIGH` for `65 ms` (and either PWM motion was seen or HLFB stayed steady `HIGH` for `300 ms` while commanded toward the stop, handling an axis that starts already against its hardstop). Held `TRUE` through deceleration into the back-off state (`home-state = 14`) until the joint moves away for `30 ms` (or `150 ms` timeout), ensuring ClearPath sees a step away and exits homing mode.
+  - **`joint.N.amp-fault-in`:** Trips if HLFB stays steady `LOW` for `> 65 ms` while enabled and past blanking. Dropping Enable (`F2` off, `K_ESTOP`, or the `50 ms` re-arm pulse) masks fault detection so it never causes a false amp fault.
+- **Z-Safety Interlock (`z-safe-min = -5.0 mm` / `-0.20 in`):** If you tap solo **`HOME X`** or **`HOME Y`** while Z is unhomed or lower than `-5.0 mm`, `clearpath_rehome` blocks the move, holds `halui.abort` `TRUE` until homing stops (keeping `F2` power ON), and displays a warning telling you to home or raise Z first. **`HOME ALL`** always works from any Z height because `HOME_SEQUENCE = 0` lifts and homes Z first.
 
-setp ena-delay-x.on-delay  4.0   # Wait 4 s for Z to retract to top hardstop
-setp ena-delay-x.off-delay 0.0   # Drop instantly when F2 / E-Stop turns off
-setp ena-delay-y.on-delay  10.0  # Wait 10 s total for Z + X before enabling Y1+Y2
-setp ena-delay-y.off-delay 0.0
+*(Leave `IN5`–`IN8` and `OUT1`–`OUT3` unused in `pncconf` so `clearpath_rehome.hal` can wire them; it reuses pncconf's existing `machine-is-on`, `plasmac:axis-position`, and `x/y/y2/z-home-sw` signals.)*
 
-net machine-is-enabled <= halui.machine.is-on
-net machine-is-enabled => hm2_7i76e.0.7i76.0.0.output-01   # TB6-18: Z Enable
-net machine-is-enabled => ena-delay-x.in ena-delay-y.in
-net ena-x-out          <= ena-delay-x.out => hm2_7i76e.0.7i76.0.0.output-02  # TB6-19: X Enable
-net ena-y-out          <= ena-delay-y.out => hm2_7i76e.0.7i76.0.0.output-03  # TB6-20: Y1+Y2 Tandem
-```
+#### 4. Clean Startup & On-Demand Rehoming Workflow
 
-**Clean Startup Sequence Every Morning:**
-1. Turn on 5 V, 24 V, and 75 V DC supplies (motors remain completely disabled); verify E-Stop is released.
-2. Open QtPlasmaC, clear E-Stop (`F1`), and press **Power On (`F2`)**.
-3. Watch the automatic sequential hardstop home: **Z** lifts to its top stop first → **X** homes left → **Y1+Y2** home and square the gantry together.
-4. Tap **Home All** in QtPlasmaC (does **not** move the motors since `HOME_SEARCH_VEL = 0`; simply switches LinuxCNC from Joint Mode into World Mode at `G53 X0 Y0 Z0`).
-
-**Per-Axis `HOME` Buttons & Re-Homing on Demand (`custom.hal`):** The individual **`HOME`** buttons beside `X`, `Y`, and `Z` in the `DRO` panel (and **`HOME ALL`**) assert LinuxCNC's `joint.N.homing` signals. On the real M720q, `custom.hal` can tie each axis's `joint.N.homing` to briefly drop and re-assert that axis's split Enable output (**`OUT1`** = Z, **`OUT2`** = X, **`OUT3`** = Y1+Y2) and then wait for HLFB to return high. With ClearPath-SD set to **Home Upon Every Enable** in MSP, both **`HOME ALL`** and each individual **`HOME`** button then trigger ClearPath's built-in hardstop homing cleanly (`HOME` beside `Y` cycles `OUT3`, so Y1 and Y2 home together). *(Note: this differs from the "Upon First Enable Only" setting in Section 8, which avoids re-homing whenever `F2` toggles Enable; choose one approach and keep `F2` / `custom.hal` behavior consistent with it. In the simulator there are no drives, so these buttons just fake-home in place.)*
+1. **Morning Startup:** Turn on the 5 V, 24 V, and 75 V DC supplies. Twist/pull the physical mushroom E-stop button to release it (this energizes `K_ESTOP`, closes ClearPath `Enable−` and `K1` return paths, and clears the on-screen `ESTOP` indicator—`F1` does nothing in `Estop type = 0` mode). Open ArcRunner and press **`POWER`** (`F2`): all four ClearPath motors energize and hold position without moving.
+   - **Home before jogging (reduced torque before homing):** After power-on and after every re-enable, each ClearPath is in Manual Homing mode until it finds its hardstop and backs off. While unhomed, it holds at the reduced **Homing Torque Limit** (`15–20%`), so an unhomed axis can be pushed out of place more easily.
+2. **Home the Table:** Tap **`HOME ALL`**. LinuxCNC homes **Z** up to its top stop first (`Z = 0.0`), then **X** to its left stop (`X = 0.0`), then **Y1 + Y2** together against the front stops to square the gantry at `Y = 0.0`.
+3. **Rehome Any Axis on Demand:** Tap **`HOME Z`** anytime, or tap **`HOME X`** / **`HOME Y`** whenever Z is homed and raised above `-5.0 mm` (`-0.20 in`).
+   - **Two presses when already homed:** Pressing **`HOME ALL`** or a per-axis **`HOME`** button when already homed *unhomes* on the first press. To rehome an already-homed axis, press its `HOME` button **once to unhome, then a second time to home**. (`HOME Y` rehomes tandem Y1 and Y2 together via `OUT3` and `HOME_SEQUENCE = -2`.)
+4. **After E-Stop, Power Loss, `F2` Off, or a Motor Fault:** All axes automatically become unhomed. Clear the fault / release the physical mushroom E-stop button, press **`POWER`** (`F2`), and tap **`HOME ALL`** before cutting.
 
 ### 11.4 THCAD-10 Calibration Sticker Math & QtPlasmaC Entry
 Every Mesa THCAD-10 has a factory calibration sticker on the back listing two frequencies (recorded in `F/1` mode):
@@ -1692,7 +1789,7 @@ Terminal=false
 
 *A `.desktop` file is a desktop shortcut. `Name` is the label under the icon, `Exec` is the command it runs — LinuxCNC with the rotary `.ini` — and `Icon` reuses the ArcRunner icon. `Terminal=false` means no terminal window opens. Make it executable (`chmod +x ~/Desktop/ArcRunner-Rotary.desktop`) and allow launching if the desktop asks. Make the matching flat-sheet icon point at `arcrunner.ini`.*
 
-### B.5 LightBurn Rotary Workflow (No SheetCam Needed)
+### B.5 LightBurn Rotary Workflow
 
 LightBurn has a built-in **Rotary Setup** (`Laser Tools → Rotary Setup`, `Ctrl+Shift+R`):
 1. Choose the **Chuck** rotary type and turn **Enable Rotary** on.
@@ -1708,14 +1805,14 @@ LightBurn has a built-in **Rotary Setup** (`Laser Tools → Rotary Setup`, `Ctrl
 
 ## Appendix C: Optional Upgrade — ClearPath HLFB Measured Torque (PWM) in LinuxCNC
 
-Your Day-1 wiring connects each motor's HLFB output directly to `7I76E TB6-6`–`TB6-9` (`IN5`–`IN8`) with ClearPath set to **`Servo On`** mode (steady `HIGH` = healthy, `LOW` = fault).
+Your Day-1 configuration (Section 8 and Section 11.3) **already sets every ClearPath-SD motor's HLFB output to `ASG-Position with Measured Torque` at `45 Hz`** on `7I76E TB6-6`–`TB6-9` (`IN5`–`IN8`), decoded in real time by `clearpath_rehome.comp`.
 
-If you ever want live per-axis motor load/torque gauges inside LinuxCNC **without changing a single wire or adding analog hardware**:
-1. In ClearPath MSP, change **HLFB Mode** from `Servo On` to **`Measured Torque`** and choose the **`45 Hz`** carrier frequency *(recommended over `482 Hz` because LinuxCNC's 1 kHz servo thread samples `45 Hz` with `~22` samples per period, giving `~4.5%` duty resolution cleanly in software)*.
-2. **Signal Meaning:**
-   - **`5%–95%` duty cycle:** Proportional to real-time motor torque load (`50%` = zero torque, `5%` = full negative torque, `95%` = full positive torque — or unipolar magnitude depending on MSP setting).
-   - **Steady `0%` (LOW > 50 ms):** Motor disabled or faulted!
-3. **HAL Concept:** Feed `hm2_7i76e.0.7i76.0.0.input-05..08` into a lightweight custom HAL component (or `lowpass` + `timedelay`) that averages duty cycle for a QtPlasmaC PyVCP bar gauge while tripping `amp-fault` if the pin stays `LOW` for `> 60 ms`.
+If you want live per-axis motor load/torque gauges inside QtPlasmaC, **no MSP changes, no rewiring, and no extra HAL components are required**:
+1. **Signal Meaning (`45 Hz` carrier sampled at `1 kHz` ≈ 22 samples/cycle):**
+   - **`5%–95%` duty cycle:** Proportional to real-time motor torque load while moving (`50%` = zero torque, `5%` = full negative torque, `95%` = full positive torque).
+   - **Steady `100%` (`HIGH`):** Motor stationary/in-position, or hardstop detected during homing.
+   - **Steady `0%` (`LOW` > 65 ms):** Motor disabled or faulted (`clearpath_rehome` trips `joint.N.amp-fault-in` automatically).
+2. **Live Telemetry Pins Already Available:** `clearpath_rehome.comp` continuously publishes smoothed per-axis HLFB duty cycle on `clearpath-rehome.0.x-duty`, `clearpath-rehome.0.y1-duty`, `clearpath-rehome.0.y2-duty`, and `clearpath-rehome.0.z-duty`. Simply connect those four float pins to QtPlasmaC PyVCP or QtVCP bar gauges in your postgui HAL file if you ever want live torque meters on screen.
 
 ---
 
@@ -1803,9 +1900,9 @@ net water-down-valve  <= water-down-or.out        => hm2_7i76e.0.7i76.0.0.output
 - [ ] **Jumper Audit Verified:** 7I76E `W3=UP` (`10.10.10.10`), `W13=RIGHT` (Diff Enc A), THCAD-10 `W1=UP`, `W3=IN` (`F/32`), Powermax 45XP DIP = `50:1`.
 - [ ] **Power Isolation Verified:** 5 V Logic GND, 24 V Field 0 V, and 75 V Motor 0 V strictly separate; `1N4004` flyback diodes installed on `K_ESTOP` and `K1` (stripe → `A1`).
 - [ ] **M720q Ready:** Debian 13 (Trixie) `PREEMPT-RT` + LinuxCNC 2.9.10 booted, BIOS C-states/SpeedStep disabled, `latency-test` Servo Thread jitter `< 50,000 ns`, `mesaflash --readhmid` passes.
-- [ ] **ClearPath-SD Tuned:** All 4 motors firmware-updated via MSP v2.0.145, set to `1600 steps/rev`, **Hardstop Homing = Upon First Enable Only**, **HLFB = Servo On**, loaded Auto-Tune completed, `.mtr` files backed up.
+- [ ] **ClearPath-SD Tuned:** All 4 motors firmware-updated via MSP v2.0.145, set to `1600 steps/rev`, **Manual Hardstop Homing (`User Seeks Home`, `Upon Every Enable`)**, **HLFB = `ASG-Position with Measured Torque` (`45 Hz`)**, loaded Auto-Tune completed, `.mtr` files backed up.
 - [ ] **Calibration Complete:** Z leadscrew pitch measured & verified (`±0.05 mm` / `±0.002 in`), X/Y tape-measure verified over `1000 mm` (`39.37 in`), THCAD-10 `0V`/`FS` sticker values entered, Float Switch Travel measured with feeler gauge.
-- [ ] **Dry-Run Safety Passed:** E-Stop kills `K_ESTOP`, all 4× ClearPath `Enable−` return, and `K1`; sequential `F2` homing (`Z → X → Y1+Y2`) verified; both crash switches trip Breakaway; vertical 5 V laser `[LASER_OFFSET]` calibrated via `SETTINGS → SET OFFSETS` (example `X 0.0`, `Y -50.0 mm`).
+- [ ] **Dry-Run Safety & Rehoming Passed:** Physical mushroom E-Stop breaks `K_ESTOP`, all 4× ClearPath `Enable−` return, and `K1` (`ESTOP` on screen is indicator-only, `F1` does nothing); `clearpath_rehome.comp` installed and `clearpath_rehome.hal` loaded; `HOME ALL` (`Z → X → Y1+Y2`), two-press per-axis rehoming, Z-safety block (solo X/Y blocked when Z is unhomed or below `-5 mm`), and automatic unhoming on power loss/fault verified; both crash switches trip Breakaway; vertical 5 V laser `[LASER_OFFSET]` calibrated via `SETTINGS → SET OFFSETS` (example `X 0.0`, `Y -50.0 mm`); duty-cycle indicator visible left of `TOOL:` and tip-change prompts verified.
 - [ ] **Workflow Ready:** Tailscale + Samba `\\plasma-table\nc_files` drop folder tested; LightBurn Custom GCode test square cut cleanly!
 
 ---
