@@ -277,6 +277,15 @@ def keep(default_name, fallback_code):
     hit = existing_by_name.get(default_name.upper())
     return hit if hit else (default_name, fallback_code)
 
+def keep_renamed(old_names, new_name, fallback_code):
+    # Like keep(), but the button gets a new label. The code is kept from the
+    # existing button, found by its old name (or by the new name on a re-run).
+    for nm in list(old_names) + [new_name]:
+        hit = existing_by_name.get(nm.upper())
+        if hit:
+            return (new_name, hit[1])
+    return (new_name, fallback_code)
+
 # Clean paired 2-column layout (drops unused OHMIC TEST; keeps WATER UP/DOWN side by side).
 layout = [
     ("FULL\\SCREEN", "%./window_ctl.py fullscreen"),
@@ -286,8 +295,10 @@ layout = [
     keep("SINGLE\\CUT", "single-cut"),
     keep("NORMAL\\CUT", "normal-cut"),
     keep("TORCH\\PULSE", "torch-pulse 0.5"),
-    keep("FRAMING", "framing"),
-    keep("CHANGE\\CONS", "change-consumables"),
+    # Slot 8: was FRAMING, renamed to FRAME at Torban's request (Dec 27, 2026).
+    keep_renamed(["FRAMING"], "FRAME", "framing"),
+    # Slot 9: was CHANGE CONS, renamed to CHANGE TIP at Torban's request (Dec 27, 2026).
+    keep_renamed(["CHANGE\\CONS"], "CHANGE\\TIP", "change-consumables"),
     ("GOTO\\HOME", home_code),
     ("WATER\\UP", "toggle-halpin qtplasmac.ext_out_0"),
     ("WATER\\DOWN", "toggle-halpin qtplasmac.ext_out_1"),

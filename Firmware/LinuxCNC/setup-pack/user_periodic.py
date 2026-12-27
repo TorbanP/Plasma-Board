@@ -145,3 +145,58 @@ try:
 except Exception:
     pass
 # ---- end ArcRunner JOGGING panel layout ----
+
+# ---- ArcRunner wide G-CODE / DRO column ----
+# QtPlasmaC runs user_periodic.py about every 100 ms, inside the screen.
+# In the stock 16:9 screen (qtplasmac.ui) the right-hand column that holds the
+# G-CODE display and the DRO (dro_gcode_frame) is locked to exactly 320 px
+# (minimum width = maximum width = 320). On a 1920x1080 screen that makes long
+# G-code lines (G2/G3 arcs with X Y I J) hard to read.
+# This raises that lock to 530 px. The extra 210 px comes from the preview
+# column on the left (main_c1), which has wide black margins beside the square
+# table view. (The preview drawing scales with its width, so the zoom is corrected below to keep the table the same size.) The two middle columns
+# (BUTTONS 136 px, CONTROL / SENSOR / THC / JOGGING 268 px) keep their widths.
+# Nothing under /usr/share/qtvcp is modified.
+try:
+    _dgf = self.w['dro_gcode_frame']
+    if _dgf.maximumWidth() != 530:
+        _dgf.setMinimumWidth(530)
+        _dgf.setMaximumWidth(530)
+except Exception:
+    pass
+# ---- end ArcRunner wide G-CODE / DRO column ----
+
+# ---- ArcRunner preview zoom correction for the wider G-CODE / DRO column ----
+# QtPlasmaC's preview scales its drawing with the preview WIDTH: in
+# redraw_ortho() the horizontal half-span is k = distance ** 0.55555, spread
+# across the whole widget width. Narrowing the preview from 1138 px to 928 px
+# would therefore shrink the table view to about 82 %, even though there is
+# black margin around it. To keep the table the same size on screen, the
+# preview zoom distance is multiplied by (new width / old width) ** (1 / 0.55555).
+# The old width is the current preview width plus the 210 px the column gained.
+# It is applied once, after the preview width has stopped changing, and
+# gcodegraphics.set_eyepoint (used by the Z / P / T view buttons and by program
+# loads to fit the view) is wrapped so later automatic fits get the same
+# correction. Zoom in / out and the mouse wheel change the distance directly,
+# so they keep working from the corrected zoom.
+try:
+    _gg = self.w['gcodegraphics']
+    _gw = _gg.width()
+    if _gw > 300:
+        if getattr(self, '_arcrunner_preview_last_w', None) == _gw:
+            self._arcrunner_preview_stable = getattr(self, '_arcrunner_preview_stable', 0) + 1
+        else:
+            self._arcrunner_preview_stable = 0
+        self._arcrunner_preview_last_w = _gw
+        if self._arcrunner_preview_stable >= 10 and not getattr(self, '_arcrunner_preview_zoom_hooked', False):
+            _factor = (_gw / float(_gw + 210)) ** (1.0 / 0.55555)
+            _gg.distance = _gg.distance * _factor
+            _orig_set_eyepoint = _gg.set_eyepoint
+            def _arcrunner_set_eyepoint(distance, _o=_orig_set_eyepoint, _f=_factor):
+                _o(distance * _f)
+            _gg.set_eyepoint = _arcrunner_set_eyepoint
+            _gg.updateGL()
+            self._arcrunner_preview_zoom_hooked = True
+except Exception:
+    pass
+# ---- end ArcRunner preview zoom correction ----
