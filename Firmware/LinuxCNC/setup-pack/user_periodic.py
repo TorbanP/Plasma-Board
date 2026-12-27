@@ -11,6 +11,8 @@
 #                            Laser Mode also lights the button up.
 #   UNITS MM / UNITS INCH    follows the interpreter units (G21 = mm, G20 = inch),
 #                            so it is also right after a G-code file changes units.
+#                            This button now sits in the DRO top bar (see the
+#                            DRO top bar block further down), not in BUTTONS.
 #
 # Buttons are found by their code, so moving them to another slot is fine.
 # QtPlasmaC 2.9.10 has no built-in two-state button label (the ";;" syntax is 2.10+).
@@ -230,7 +232,6 @@ try:
     ]
     # G-code buttons are matched by name, because their coordinates can change.
     _tip_by_name = {
-        'LASER HEIGHT': 'Move Z to the laser alignment height',
         'GOTO HOME': 'Rapid the torch to machine zero (X0 Y0) at safe Z height',
         'PARK': 'Move the gantry out of the way to a safe position for loading and unloading material',
         'SAFE PARK': 'Move the gantry out of the way to a safe position for loading and unloading material',
@@ -258,3 +259,166 @@ try:
 except Exception:
     pass
 # ---- end ArcRunner user-button hover tooltips ----
+
+# ---- ArcRunner UNITS MM / UNITS INCH button in the DRO top bar ----
+# QtPlasmaC runs user_periodic.py about every 100 ms, inside the screen.
+# The UNITS MM / UNITS INCH toggle used to be user button 14. It now lives in the
+# top row of the DRO panel, in the gap between WCS G54 and CAMERA, so it sits
+# right above the readout whose units it changes (and frees a BUTTONS slot).
+# Once, this block creates a QPushButton named arcrunner_units_btn and puts it in
+# frame_10's row (wcs_button, spacer, CAMERA, LASER), with a stretch on each side
+# so it is centred in that gap. It copies CAMERA's height and font.
+# A click flips qtplasmac.units_toggle through the screen's own pin object
+# (self.unitsTogglePin, made by qtplasmac_custom.py). dro_units.py --watch sees
+# the flip and switches G21 <-> G20 while the machine is on and idle.
+# The label follows the interpreter units (G21 = UNITS MM, G20 = UNITS INCH), so
+# it is also right after a G-code file changes units; inch lights the button up.
+# It is enabled exactly when the WATER UP toggle button is enabled (machine on),
+# the same rule the old user button followed.
+# Nothing under /usr/share/qtvcp is modified.
+try:
+    from PyQt5.QtWidgets import QPushButton, QSpacerItem, QSizePolicy
+    from PyQt5.QtCore import Qt as _QtNS
+    _ub = getattr(self, '_arcrunner_units_btn', None)
+    if _ub is None:
+        _row = self.w['frame_10'].layout()
+        _cam_i = -1
+        for _i in range(_row.count()):
+            if _row.itemAt(_i).widget() is self.w['camera']:
+                _cam_i = _i
+                break
+        if _row is not None and _cam_i >= 0:
+            _cam = self.w['camera']
+            _ub = QPushButton(_cam.parentWidget())
+            _ub.setObjectName('arcrunner_units_btn')
+            _ub.setText('UNITS MM')
+            _h = _cam.height() if _cam.height() >= 30 else 40
+            _ub.setFixedHeight(_h)
+            _ub.setMinimumWidth(112)
+            _ub.setMaximumWidth(112)
+            _ub.setFont(_cam.font())
+            _ub.setFocusPolicy(_QtNS.NoFocus)
+            _row.insertWidget(_cam_i, _ub)
+            _row.insertSpacerItem(_cam_i + 1, QSpacerItem(0, 0, QSizePolicy.Expanding, QSizePolicy.Minimum))
+            self._arcrunner_units_btn = _ub
+            # Registered under its name so button_active() / button_normal() can colour it.
+            try:
+                self.w['arcrunner_units_btn'] = _ub
+            except Exception:
+                pass
+
+            def _arcrunner_units_clicked(_checked=False, _self=self):
+                try:
+                    _pin = _self.unitsTogglePin
+                    _pin.set(not _pin.get())
+                except Exception:
+                    pass
+            _ub.clicked.connect(_arcrunner_units_clicked)
+    if _ub is not None:
+        # The stock spacer between WCS and the button has a 64 px size hint,
+        # which would push the button off-centre. Drop that hint so the spacers
+        # on both sides share the gap equally and the button sits in the middle.
+        try:
+            _row = self.w['frame_10'].layout()
+            for _i in range(_row.count()):
+                if _row.itemAt(_i).widget() is _ub and _i >= 1:
+                    _lsp = _row.itemAt(_i - 1).spacerItem()
+                    if _lsp is not None and _lsp.sizeHint().width() != 0:
+                        _lsp.changeSize(0, 20, QSizePolicy.Expanding, QSizePolicy.Minimum)
+                        _row.invalidate()
+                    break
+        except Exception:
+            pass
+        _want = 'UNITS INCH' if _inch else 'UNITS MM'
+        if _ub.text() != _want:
+            _ub.setText(_want)
+        if getattr(self, '_arcrunner_units_inch_shown', None) != _inch:
+            try:
+                if _inch:
+                    self.button_active('arcrunner_units_btn')
+                else:
+                    self.button_normal('arcrunner_units_btn')
+                self._arcrunner_units_inch_shown = _inch
+            except Exception:
+                pass
+        try:
+            _en = bool(self.w['button_11'].isEnabled())
+            if _ub.isEnabled() != _en:
+                _ub.setEnabled(_en)
+        except Exception:
+            pass
+        try:
+            _tip_on = self.w.chk_tool_tips.isChecked()
+        except Exception:
+            _tip_on = True
+        _tip = 'Switch DRO and jog units between millimeters (G21) and inches (G20)' if _tip_on else ''
+        if _ub.toolTip() != _tip:
+            _ub.setToolTip(_tip)
+except Exception:
+    pass
+# ---- end ArcRunner UNITS MM / UNITS INCH button in the DRO top bar ----
+
+# ---- ArcRunner taller BUTTONS panel (8 rows of 2 below EDIT / MDI) ----
+# QtPlasmaC runs user_periodic.py about every 100 ms, inside the screen.
+# With LASER HEIGHT removed and UNITS MM moved to the DRO top bar, the BUTTONS
+# panel has 16 user buttons (slots 1-16, 8 rows of 2) plus EDIT / MDI.
+# Slots 17-20 are empty; this hides them so their two rows take no space.
+# Every button in the grid is locked to at most 40 px high in qtplasmac.ui, which
+# left an empty gap under the last row. This lifts that limit on EDIT, MDI and
+# button_1..button_16, lets them expand vertically, and gives grid rows 0-8 the
+# same stretch, so the 9 rows grow evenly and fill the panel down to the bottom.
+# QtPlasmaC hides user buttons itself when the BUTTONS panel is resized
+# (size_changed, based on the EDIT button height). With taller buttons it would
+# think fewer rows fit and hide slots 15-16, so size_changed is replaced once by
+# a version that always shows slots 1-16 and hides 17-20.
+# Nothing under /usr/share/qtvcp is modified.
+try:
+    from PyQt5.QtWidgets import QSizePolicy as _QSP
+    if not getattr(self, '_arcrunner_btn_size_hooked', False):
+        def _arcrunner_size_changed(_obj, _self=self):
+            for _n in range(1, 17):
+                _self.w['button_{}'.format(_n)].show()
+            for _n in range(17, 21):
+                _self.w['button_{}'.format(_n)].hide()
+        self.size_changed = _arcrunner_size_changed
+        self._arcrunner_btn_size_hooked = True
+    for _n in range(17, 21):
+        _hb = self.w['button_{}'.format(_n)]
+        if not _hb.isHidden():
+            _hb.hide()
+    _tall = [self.w['file_edit'], self.w['mdi_show']] + [self.w['button_{}'.format(_n)] for _n in range(1, 17)]
+    for _tb in _tall:
+        if _tb.isHidden():
+            _tb.show()
+        if _tb.maximumHeight() != 16777215:
+            _tb.setMaximumHeight(16777215)
+        if _tb.minimumHeight() != 40:
+            _tb.setMinimumHeight(40)
+        _sp = _tb.sizePolicy()
+        if _sp.verticalPolicy() != _QSP.Expanding:
+            _sp.setVerticalPolicy(_QSP.Expanding)
+            _tb.setSizePolicy(_sp)
+    # The BUTTONS frame is a vertical box: title, button grid, then a vertical
+    # spacer (verticalSpacer) that soaks up all spare height. Shrink that spacer
+    # to nothing and give the grid the stretch, so the grid gets the full height.
+    _bfl = self.w['button_frame'].layout()
+    if _bfl is not None:
+        for _i in range(_bfl.count()):
+            _it = _bfl.itemAt(_i)
+            if _it.layout() is not None and _it.layout().objectName() == 'button_grid':
+                if _bfl.stretch(_i) != 1:
+                    _bfl.setStretch(_i, 1)
+            _spi = _it.spacerItem()
+            if _spi is not None and _spi.sizeHint().height() != 0:
+                _spi.changeSize(0, 0, _QSP.Minimum, _QSP.Fixed)
+                _bfl.invalidate()
+    _bg = self.w['button_grid']
+    for _r in range(0, 9):
+        if _bg.rowStretch(_r) != 1:
+            _bg.setRowStretch(_r, 1)
+    for _r in range(9, 11):
+        if _bg.rowStretch(_r) != 0:
+            _bg.setRowStretch(_r, 0)
+except Exception:
+    pass
+# ---- end ArcRunner taller BUTTONS panel ----

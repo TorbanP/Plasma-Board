@@ -4,8 +4,9 @@
 # the user buttons. That makes it the right place to create two extra GUI HAL
 # output pins that a "toggle-halpin" user button can switch:
 #
-#   qtplasmac.laser_touch   flipped by the slot 18 TORCH MODE / LASER MODE button
-#   qtplasmac.units_toggle  flipped by the slot 14 UNITS MM / UNITS INCH button
+#   qtplasmac.laser_touch   flipped by the slot 14 TORCH MODE / LASER MODE button
+#   qtplasmac.units_toggle  flipped by the UNITS MM / UNITS INCH button that
+#                           user_periodic.py puts in the DRO top bar
 #
 # Why not qtplasmac.ext_out_0 / ext_out_1? Those are already used by the
 # WATER UP (slot 11) and WATER DOWN (slot 12) buttons.

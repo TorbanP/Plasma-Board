@@ -3,8 +3,9 @@
 # Installs fonts, Powermax 45XP material table, torban.ca colors, laser offset,
 # custom QSS fonts, user buttons, the ArcRunner splash + icon, the modal Torch/Laser gamepad
 # subroutines, and the (not yet enabled) gamepad_postgui.hal template into a QtPlasmaC config.
-# Also installs the dynamic-label TORCH MODE / LASER MODE (slot 18) and UNITS MM / UNITS INCH
-# (slot 14) toggle buttons: qtplasmac_custom.py, user_periodic.py, arcrunner_postgui.hal.
+# Also installs the dynamic-label TORCH MODE / LASER MODE toggle button (slot 14) and the
+# UNITS MM / UNITS INCH button in the DRO top bar: qtplasmac_custom.py, user_periodic.py,
+# arcrunner_postgui.hal. User buttons are 8 rows of 2 (slots 1-16); slots 17-20 stay empty.
 set -euo pipefail
 
 PACK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -262,7 +263,6 @@ park_y = round(max(0.0, y_max - 5.0), 1) if y_max is not None else 595.0
 # Unit-safe multiplier: 1.0 in G21 (mm), 1/25.4 in G20 (inches), so G53 buttons work in either mode.
 u = "[[#<_metric>*24.4+1]/25.4]"
 park_code = f"G90 G53 G0 Z[{park_z:g}*{u}] \\ G90 G53 G0 X0 Y[{park_y:g}*{u}]"
-laser_code = f"G90 G53 G0 Z[75*{u}]"
 home_code = f"G90 G53 G0 X[#<_ini[joint_0]home>*{u}] Y[#<_ini[joint_1]home>*{u}] Z[#<_ini[joint_3]home>*{u}]"
 
 # Snapshot any existing buttons by normalized name so stock QtPlasmaC codes are preserved verbatim.
@@ -286,35 +286,39 @@ def keep_renamed(old_names, new_name, fallback_code):
             return (new_name, hit[1])
     return (new_name, fallback_code)
 
-# Clean paired 2-column layout (drops unused OHMIC TEST; keeps WATER UP/DOWN side by side).
+# Clean paired 2-column layout: 8 rows of 2 below EDIT / MDI (Dec 27, 2026, CP-24).
+# LASER HEIGHT was removed (a leftover from the angled-laser idea), and
+# UNITS MM / UNITS INCH moved to the DRO top bar, where user_periodic.py adds
+# its own button between WCS and CAMERA. Slots 17-20 are left empty and hidden,
+# and user_periodic.py lets the remaining rows grow taller to fill the panel.
 layout = [
+    # Row 1
     ("FULL\\SCREEN", "%./window_ctl.py fullscreen"),
     ("EXIT", "%./window_ctl.py close"),
+    # Row 2
     keep("PROBE\\TEST", "probe-test 10"),
-    ("LASER\\HEIGHT", laser_code),
+    keep("TORCH\\PULSE", "torch-pulse 0.5"),
+    # Row 3
     keep("SINGLE\\CUT", "single-cut"),
     keep("NORMAL\\CUT", "normal-cut"),
-    keep("TORCH\\PULSE", "torch-pulse 0.5"),
-    # Slot 8: was FRAMING, renamed to FRAME at Torban's request (Dec 27, 2026).
+    # Row 4: FRAME was FRAMING, CHANGE TIP was CHANGE CONS (renamed Dec 27, 2026).
     keep_renamed(["FRAMING"], "FRAME", "framing"),
-    # Slot 9: was CHANGE CONS, renamed to CHANGE TIP at Torban's request (Dec 27, 2026).
     keep_renamed(["CHANGE\\CONS"], "CHANGE\\TIP", "change-consumables"),
+    # Row 5: SAFE PARK was PARK (renamed Dec 27, 2026).
     ("GOTO\\HOME", home_code),
+    keep_renamed(["PARK"], "SAFE\\PARK", park_code),
+    # Row 6
     ("WATER\\UP", "toggle-halpin qtplasmac.ext_out_0"),
     ("WATER\\DOWN", "toggle-halpin qtplasmac.ext_out_1"),
-    ("AUTO\\DRAIN", "toggle-halpin qtplasmac.ext_out_2"),
-    # Slot 14: toggles qtplasmac.units_toggle (pin made by qtplasmac_custom.py).
-    # dro_units.py --watch (started by arcrunner_postgui.hal) switches G21/G20 on each flip,
-    # and user_periodic.py relabels the button UNITS MM / UNITS INCH.
-    ("UNITS\\MM", "toggle-halpin qtplasmac.units_toggle"),
-    # Slot 15: was PARK, renamed to SAFE PARK at Torban's request (Dec 27, 2026).
-    keep_renamed(["PARK"], "SAFE\\PARK", park_code),
-    ("ARC\\MANUAL", "%./open_manual.py"),
-    ("QT\\MANUAL", "user-manual"),
-    # Slot 18, beside QT MANUAL: toggles qtplasmac.laser_touch; arcrunner_postgui.hal turns
+    # Row 7
+    # Slot 14, beside AUTO DRAIN: toggles qtplasmac.laser_touch; arcrunner_postgui.hal turns
     # each flip into a toggle of the shared Torch/Laser latch, and user_periodic.py
     # relabels the button TORCH MODE / LASER MODE.
+    ("AUTO\\DRAIN", "toggle-halpin qtplasmac.ext_out_2"),
     ("TORCH\\MODE", "toggle-halpin qtplasmac.laser_touch"),
+    # Row 8
+    ("ARC\\MANUAL", "%./open_manual.py"),
+    ("QT\\MANUAL", "user-manual"),
 ]
 
 for slot, (name, code) in enumerate(layout, start=1):
@@ -331,7 +335,8 @@ PY
 
 # ---------- 5b. Dynamic-label buttons: custom pins + periodic label updater ----------
 # qtplasmac_custom.py creates qtplasmac.laser_touch and qtplasmac.units_toggle at startup.
-# user_periodic.py rewrites the slot 18 / slot 14 labels every ~100 ms.
+# user_periodic.py rewrites the TORCH MODE / LASER MODE label (found by its code) and the
+# DRO top bar UNITS MM / UNITS INCH label every ~100 ms.
 for f in qtplasmac_custom.py user_periodic.py arcrunner_postgui.hal; do
     if [ ! -f "$PACK_DIR/$f" ]; then
         echo "Missing $PACK_DIR/$f"
@@ -763,7 +768,8 @@ echo "  - gamepad subroutines (goto_torch, goto_laser, zero_x, zero_y, zero_xy) 
 echo "  - [RS274NGC] SUBROUTINE_PATH includes ~/linuxcnc/nc_files/subroutines"
 echo "  - [HALUI] MDI_COMMAND 00-04 call the five gamepad subroutines"
 echo "  - gamepad HAL template -> $CFG/gamepad_postgui.hal"
-echo "  - TORCH MODE / LASER MODE (slot 18) + UNITS MM / UNITS INCH (slot 14) toggle buttons"
+echo "  - user buttons 1-16 (8 rows of 2) incl. TORCH MODE / LASER MODE (slot 14)"
+echo "  - UNITS MM / UNITS INCH button in the DRO top bar (between WCS and CAMERA)"
 echo "  - dynamic button labels -> $CFG/qtplasmac_custom.py, $CFG/user_periodic.py"
 echo "  - mode latch + units watcher -> $CFG/arcrunner_postgui.hal (loaded by POSTGUI_HALFILE)"
 echo
