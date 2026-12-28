@@ -279,6 +279,11 @@ def load_machine_profile(
 
     path = os.path.join(pdir, f"{mid}.json")
     try:
+        if not os.path.isfile(path):
+            # A user-added config may use a file name that differs from its id.
+            for cand in discover_machine_profiles(profiles_dir=pdir, logger=logger):
+                if str(cand.get("id") or "").strip() == mid:
+                    return cand
         data = _load_one_file(path, logger=logger)
         _CACHE[key] = data
         return data

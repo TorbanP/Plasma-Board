@@ -1288,7 +1288,7 @@ class KerfController:
 
     def reload_profile(self, profile=None) -> None:
         """Sync kerf state file with the newly selected machine and reload loaded G-code."""
-        self._sync_state()
+        self._sync_state_file()
         self._pending_reload_at = None
         self._reload_when_idle = False
         if self._active_file and self._is_idle():

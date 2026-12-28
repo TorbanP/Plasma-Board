@@ -126,7 +126,16 @@ for f in "$CFG"/*.ini "$CFG/qtplasmac_custom.qss" "$CFG/dro_units.py"; do
 done
 
 # ---------- 4. Material table ----------
-cp -f "$PACK_DIR/qtplasmac-metric_material.cfg" "$MATERIAL"
+# Keep the live material table of whichever plasma machine is selected.
+ACTIVE_PM=""
+if [ -f "$PREFS" ]; then
+    ACTIVE_PM="$(sed -n '/^\[ARCRUNNER_MACHINE\]/,/^\[/ s/^Plasma machine *= *//p' "$PREFS" | head -n1 | tr -d '\r')"
+fi
+if [ -n "$ACTIVE_PM" ] && [ "$ACTIVE_PM" != "powermax45xp" ] && [ -f "$MATERIAL" ]; then
+    echo "  kept $MATERIAL for plasma machine $ACTIVE_PM"
+else
+    cp -f "$PACK_DIR/qtplasmac-metric_material.cfg" "$MATERIAL"
+fi
 
 # ---------- 5. Prefs: colors, laser offset, buttons (line based, keeps comments/format) ----------
 if [ ! -f "$PREFS" ]; then

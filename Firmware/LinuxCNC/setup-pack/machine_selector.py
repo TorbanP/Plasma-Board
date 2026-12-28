@@ -603,6 +603,20 @@ class MachineSelectorController:
             target_profile, profiles_dir=self.profiles_dir, config_dir=self.config_dir
         )
 
+        if live_mat and not os.path.isfile(new_mat_src):
+            self._log(f"Switch refused: material file not found for '{new_id}' ({new_mat_src}).")
+            try:
+                from PyQt5.QtWidgets import QMessageBox
+                self.h.dialog_show_ok(
+                    QMessageBox.Warning,
+                    "Material File Missing",
+                    f"Can't switch to {target_profile.get('name', new_id)}.\n"
+                    f"Its material file is missing:\n{os.path.basename(new_mat_src)}",
+                )
+            except Exception:
+                pass
+            return False
+
         if live_mat and os.path.isfile(live_mat):
             try:
                 _atomic_copy(live_mat, old_mat_dest)

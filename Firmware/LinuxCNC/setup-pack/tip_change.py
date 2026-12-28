@@ -2127,13 +2127,28 @@ class TipChangeController:
         if self._hooks_done:
             return
         h = self.h
-        self._orig_run = h.cycle_start_pressed
-        h.cycle_start_pressed = self._run_wrapper
-        try:
-            h.w.cycle_start.pressed.disconnect()
-            h.w.cycle_start.pressed.connect(self._run_wrapper)
-        except Exception as e:
-            self._log('cycle_start signal hook warning: {}'.format(e))
+        if hasattr(h, 'run_clicked'):
+            self._orig_run = h.run_clicked
+            h.run_clicked = self._run_wrapper
+            run_btn = getattr(h.w, 'run', None)
+            if run_btn is not None:
+                try:
+                    run_btn.clicked.disconnect()
+                except TypeError:
+                    # Not connected yet during early init; QtPlasmaC connects h.run_clicked next.
+                    pass
+                except Exception as e:
+                    self._log('run signal hook warning: {}'.format(e))
+                else:
+                    run_btn.clicked.connect(self._run_wrapper)
+        else:
+            self._orig_run = h.cycle_start_pressed
+            h.cycle_start_pressed = self._run_wrapper
+            try:
+                h.w.cycle_start.pressed.disconnect()
+                h.w.cycle_start.pressed.connect(self._run_wrapper)
+            except Exception as e:
+                self._log('cycle_start signal hook warning: {}'.format(e))
         self._orig_save = h.statistics_save
         h.statistics_save = self._save_wrapper
         self._install_resume_filter()
@@ -2149,14 +2164,13 @@ class TipChangeController:
                     return True
                 return False
         self._resume_filter = _ResumeFilter(self.h.w)
-        try:
-            self.h.w.cycle_start.installEventFilter(self._resume_filter)
-        except Exception:
-            pass
-        try:
-            self.h.w.pause_resume.installEventFilter(self._resume_filter)
-        except Exception:
-            pass
+        for attr in ('run', 'cycle_start', 'pause', 'pause_resume'):
+            btn = getattr(self.h.w, attr, None)
+            if btn is not None:
+                try:
+                    btn.installEventFilter(self._resume_filter)
+                except Exception:
+                    pass
 
     def _changing(self):
         return bool(self._pin('plasmac.consumable-changing', False))
