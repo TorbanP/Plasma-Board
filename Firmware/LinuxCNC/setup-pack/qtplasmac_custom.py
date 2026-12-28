@@ -743,3 +743,28 @@ except Exception as _ar_go_err:
     except Exception:
         pass
 # ---- end ArcRunner per-axis GO buttons ----
+
+# ---- ArcRunner SHEET ALIGN button (sheet_align.py) ----
+# Replaces the stock LASER click flow of the DRO button self.w.laser with the
+# ArcRunner sheet alignment: SHEET ALIGN -> SET 1ST POINT -> SET 2ND POINT ->
+# RESET ALIGN (amber while the G54 rotation is not 0). See sheet_align.py.
+# Loaded the same way as the axis GO buttons above.
+try:
+    import os as _ar_sa_os
+    import sys as _ar_sa_sys
+    _ar_sa_dir = getattr(self.PATHS, 'CONFIGPATH', '') or _ar_sa_os.getcwd()
+    if _ar_sa_dir and _ar_sa_dir not in _ar_sa_sys.path:
+        _ar_sa_sys.path.insert(0, _ar_sa_dir)
+    import sheet_align as _ar_sa_mod
+    try:
+        _ar_sa_action = ACTION
+    except NameError:
+        _ar_sa_action = None
+    self.arcrunnerSheetAlign = _ar_sa_mod.SheetAlignController(self, hal, STATUS, linuxcnc, _ar_sa_action)
+except Exception as _ar_sa_err:
+    self.arcrunnerSheetAlign = None
+    try:
+        STATUS.emit('update-machine-log', 'SHEET ALIGN init error: {}'.format(_ar_sa_err), 'TIME')
+    except Exception:
+        pass
+# ---- end ArcRunner SHEET ALIGN button ----

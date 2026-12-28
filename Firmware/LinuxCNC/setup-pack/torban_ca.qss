@@ -323,3 +323,32 @@ QComboBox#material_selector QAbstractItemView QScrollBar::add-line:vertical,
 QComboBox#material_selector QAbstractItemView QScrollBar::sub-line:vertical {
     height: 0px;
 }
+
+/* ArcRunner SHEET ALIGN button (DRO top bar, sheet_align.py).
+   sheet_align.py sets the dynamic property alignState on the laser button:
+     idle   SHEET ALIGN    - stock look
+     first  SET 1ST POINT  - armed: the theme's active style (dark text on highlight green)
+     second SET 2ND POINT  - armed: the theme's active style
+     reset  RESET ALIGN    - solid amber, shown while a sheet rotation is active
+   sheet_align.py clears the per-button stylesheet QtPlasmaC puts on this
+   button, because a per-button stylesheet would override these rules. */
+#laser[alignState="first"], #laser[alignState="second"] {
+    color: #050906;
+    background-color: #00FF66;
+    border: 1px solid #00FF66;
+}
+#laser[alignState="first"]:pressed, #laser[alignState="second"]:pressed {
+    color: #050906;
+    background-color: #00FF66;
+}
+#laser[alignState="reset"] {
+    color: #0A0F0D;
+    background-color: #FFB000;
+    border: 1px solid #FFB000;
+    font-weight: 700;
+}
+#laser[alignState="reset"]:pressed {
+    color: #0A0F0D;
+    background-color: #CC8D00;
+    border: 1px solid #CC8D00;
+}

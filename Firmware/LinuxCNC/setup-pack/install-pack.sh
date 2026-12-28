@@ -372,7 +372,7 @@ PY
 # qtplasmac_custom.py creates qtplasmac.laser_touch and qtplasmac.units_toggle at startup.
 # user_periodic.py rewrites the TORCH MODE / LASER MODE label (found by its code) and the
 # DRO top bar UNITS MM / UNITS INCH label every ~100 ms.
-for f in qtplasmac_custom.py user_periodic.py plasma_machine.py machine_selector.py duty_cycle.py tip_change.py job_estimate.py axis_goto.py kerf_core.py kerf_review.py custom_filter.py arcrunner_postgui.hal; do
+for f in qtplasmac_custom.py user_periodic.py plasma_machine.py machine_selector.py duty_cycle.py tip_change.py job_estimate.py axis_goto.py sheet_align.py kerf_core.py kerf_review.py custom_filter.py arcrunner_postgui.hal; do
     if [ ! -f "$PACK_DIR/$f" ]; then
         echo "Missing $PACK_DIR/$f"
         exit 1
@@ -441,6 +441,13 @@ if [ -f "$CFG/axis_goto.py" ] && ! cmp -s "$PACK_DIR/axis_goto.py" "$CFG/axis_go
 fi
 cp -f "$PACK_DIR/axis_goto.py" "$CFG/axis_goto.py"
 echo "Axis GO buttons -> $CFG/axis_goto.py"
+
+# sheet_align.py: ArcRunner SHEET ALIGN flow on the DRO laser button (imported by qtplasmac_custom.py).
+if [ -f "$CFG/sheet_align.py" ] && ! cmp -s "$PACK_DIR/sheet_align.py" "$CFG/sheet_align.py"; then
+    backup "$CFG/sheet_align.py"
+fi
+cp -f "$PACK_DIR/sheet_align.py" "$CFG/sheet_align.py"
+echo "Sheet alignment button -> $CFG/sheet_align.py"
 
 # tip_change.py: tip-change consumable-life reset prompts (imported by qtplasmac_custom.py).
 if [ -f "$CFG/tip_change.py" ] && ! cmp -s "$PACK_DIR/tip_change.py" "$CFG/tip_change.py"; then
