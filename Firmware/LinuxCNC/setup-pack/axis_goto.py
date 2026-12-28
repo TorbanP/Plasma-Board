@@ -441,6 +441,20 @@ class AxisGotoController:
                 w[b.objectName()] = b
             except Exception:
                 pass
+        # Give spare width to the DRO readouts so GO and 0 sit snugly together.
+        try:
+            dro_col = grid.getItemPosition(grid.indexOf(w['dro_{}'.format(rows[0][0])]))[1]
+            for c in range(grid.columnCount()):
+                grid.setColumnStretch(c, 1 if c == dro_col else 0)
+            for axis, _t, _r, _c, _rs, _cs in rows:
+                dro = w['dro_{}'.format(axis)]
+                dro.setSizePolicy(QSizePolicy.Expanding, dro.sizePolicy().verticalPolicy())
+                i = grid.indexOf(dro)
+                r, c, rs, cs = grid.getItemPosition(i)
+                grid.removeWidget(dro)
+                grid.addWidget(dro, r, c, rs, cs)
+        except Exception:
+            pass
         self._built = True
         return True
 
