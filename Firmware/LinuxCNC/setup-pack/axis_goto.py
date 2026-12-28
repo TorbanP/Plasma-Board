@@ -375,6 +375,30 @@ class AxisGotoController:
             grid.removeWidget(touch)
         for axis, touch, r, c, rs, cs in rows:
             grid.addWidget(touch, r, c + 1, rs, cs)
+        # Keep X0Y0 above the 0 buttons and let the top button row span over GO.
+        col = rows[0][3]
+        for name in ('touch_xy', 'touch_a', 'touch_b'):
+            try:
+                other = w[name]
+                i = grid.indexOf(other)
+                if i < 0:
+                    continue
+                r, c, rs, cs = grid.getItemPosition(i)
+                if c == col:
+                    grid.removeWidget(other)
+                    grid.addWidget(other, r, c + 1, rs, cs)
+            except Exception:
+                pass
+        try:
+            top = w['frame_10']
+            i = grid.indexOf(top)
+            if i >= 0:
+                r, c, rs, cs = grid.getItemPosition(i)
+                if c + cs == col:
+                    grid.removeWidget(top)
+                    grid.addWidget(top, r, c, rs, cs + 1)
+        except Exception:
+            pass
         for axis, touch, r, c, rs, cs in rows:
             b = QPushButton('GO', place)
             b.setObjectName('arcrunner_goto_{}'.format(axis))
