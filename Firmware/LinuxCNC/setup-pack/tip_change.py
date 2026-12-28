@@ -17,6 +17,14 @@
 #      ENABLE off) and on run-from-line. Never shown on CYCLE RESUME.
 #
 # Reset touches only Pierce count, Torch on time, Cut time and Cut length.
+#
+# Consumable wear warning (warning only, never blocks or pauses a job):
+# based on the same consumable totals (Torch on time = arc-on time, plus an
+# optional pierce-count limit). When usage is at or over a limit, the CYCLE
+# START and after-CHANGE TIP prompts add a warning line with usage / limit, a
+# compact "TIP used/limit" readout next to the duty-cycle readout in the bottom
+# status bar turns amber, and the machine log gets one line when it trips.
+# Resetting the consumable totals clears the warning.
 # Paused time, Probe time, Program run time and Rapid time are left alone.
 #
 # Mid-job the plasmac.* statistics pins still hold the whole current job, and
@@ -32,6 +40,23 @@
 import os
 
 PREFS_SECTION = 'ARCRUNNER_TIP'
+
+# ============================================================================
+# CONSUMABLE WEAR LIMITS - edit here, or override in the [ARCRUNNER_TIP] prefs
+# ============================================================================
+# Hypertherm Powermax 45XP manual: mechanized consumables last about 3 to 5
+# hours of actual arc-on time. Torch on time is the arc-on measure; the default
+# is the low end, 3 hours. 0 disables the torch-time limit.
+WEAR_TORCH_HOURS = 3.0
+# Optional pierce-count limit. 0 = disabled (Hypertherm gives no pierce number).
+WEAR_PIERCE_LIMIT = 0
+
+# Prefs keys in [ARCRUNNER_TIP] (optional; add them only to override the values
+# above. Close QtPlasmaC before editing the prefs file):
+#   Wear limit torch hours = 3.0
+#   Wear limit pierce count = 0
+PREF_WEAR_TORCH_HOURS = 'Wear limit torch hours'
+PREF_WEAR_PIERCE_LIMIT = 'Wear limit pierce count'
 
 # key -> (prefs name, HAL pin, statsSaved key, kind)
 CONSUMABLE_STATS = (
@@ -65,6 +90,16 @@ QDialog#arcrunner_tip_dialog QLabel#arcrunner_tip_stats {
     border-radius: 4px;
     font-family: "IBM Plex Mono";
     font-size: 13pt;
+    padding: 8px 14px;
+}
+QDialog#arcrunner_tip_dialog QLabel#arcrunner_tip_wear {
+    color: #ffb020;
+    background-color: #1a1206;
+    border: 2px solid #ffb020;
+    border-radius: 4px;
+    font-family: "IBM Plex Mono";
+    font-size: 13pt;
+    font-weight: 600;
     padding: 8px 14px;
 }
 QDialog#arcrunner_tip_dialog QPushButton {
@@ -107,6 +142,16 @@ def _hms(seconds):
     return '{}:{:02d}:{:02d}'.format(s // 3600, (s % 3600) // 60, s % 60)
 
 
+def _hm(seconds):
+    """Seconds as H:MM, rounded down so the readout never shows the limit early."""
+    try:
+        seconds = max(0.0, float(seconds))
+    except Exception:
+        seconds = 0.0
+    m = int(seconds // 60)
+    return '{}:{:02d}'.format(m // 60, m % 60)
+
+
 class TipChangeController:
     def __init__(self, handler, hal_mod, status_obj, linuxcnc_mod, action_obj):
         self.h = handler
@@ -127,6 +172,13 @@ class TipChangeController:
         self._resume_filter = None
 
         self._baseline = self._load_baseline()
+
+        # Consumable wear warning state
+        self._wear_tripped = False
+        self._wear_ui_ready = False
+        self._wear_label = None
+        self._wear_last_text = None
+        self._wear_last_mode = None
 
     # ------------------------------------------------------------------ utils
     def _log(self, msg):
@@ -227,6 +279,169 @@ class TipChangeController:
             ('Cut length', self._length_text(t['length'])),
         ]
 
+    # ------------------------------------------------------- wear warning
+    def _wear_limits(self):
+        """(torch-time limit in seconds, pierce-count limit); 0 means disabled."""
+        # Only a key that is actually present in the prefs overrides the
+        # constants above. (QtVCP's getpref writes its default into the file
+        # when a key is missing, which would freeze the constants after the
+        # first start.)
+        hours, pierces = WEAR_TORCH_HOURS, WEAR_PIERCE_LIMIT
+        p = None
+        try:
+            p = self._prefs()
+        except Exception:
+            p = None
+        if p is not None and self._pref_has(p, PREF_WEAR_TORCH_HOURS):
+            try:
+                hours = float(p.getpref(PREF_WEAR_TORCH_HOURS, WEAR_TORCH_HOURS, float, PREFS_SECTION))
+            except Exception:
+                hours = WEAR_TORCH_HOURS
+        if p is not None and self._pref_has(p, PREF_WEAR_PIERCE_LIMIT):
+            try:
+                pierces = int(float(p.getpref(PREF_WEAR_PIERCE_LIMIT, WEAR_PIERCE_LIMIT, float, PREFS_SECTION)))
+            except Exception:
+                pierces = WEAR_PIERCE_LIMIT
+        if hours != hours or hours < 0:      # NaN or negative: fall back
+            hours = WEAR_TORCH_HOURS
+        if pierces < 0:
+            pierces = WEAR_PIERCE_LIMIT
+        return hours * 3600.0, pierces
+
+    @staticmethod
+    def _pref_has(p, key):
+        try:
+            return bool(p.has_option(PREFS_SECTION, key))
+        except Exception:
+            return False
+
+    def wear_status(self):
+        """Consumable usage against the wear limits (uses the mid-job baseline)."""
+        t = self.current_totals()
+        torch_limit, pierce_limit = self._wear_limits()
+        torch_over = torch_limit > 0 and t['torch'] >= torch_limit - 1e-6
+        pierce_over = pierce_limit > 0 and int(t['pierce']) >= pierce_limit
+        return {
+            'torch': float(t['torch']), 'torch_limit': torch_limit, 'torch_over': torch_over,
+            'pierce': int(t['pierce']), 'pierce_limit': pierce_limit, 'pierce_over': pierce_over,
+            'over': bool(torch_over or pierce_over),
+        }
+
+    def wear_warning_lines(self, st=None):
+        st = st or self.wear_status()
+        if not st['over']:
+            return []
+        lines = ['WARNING: consumables have passed the wear limit.']
+        if st['torch_limit'] > 0:
+            lines.append('Torch on time  {} / {}{}'.format(
+                _hms(st['torch']), _hms(st['torch_limit']), '  (over)' if st['torch_over'] else ''))
+        if st['pierce_limit'] > 0:
+            lines.append('Pierce count   {} / {}{}'.format(
+                st['pierce'], st['pierce_limit'], '  (over)' if st['pierce_over'] else ''))
+        lines.append('Replace the consumables and reset the totals if needed.')
+        return lines
+
+    def _wear_indicator_text(self, st):
+        if st['torch_limit'] > 0:
+            text = 'TIP {}/{}'.format(_hm(st['torch']), _hm(st['torch_limit']))
+            if st['pierce_limit'] > 0 and st['pierce_over'] and not st['torch_over']:
+                text += ' P{}/{}'.format(st['pierce'], st['pierce_limit'])
+            return text
+        if st['pierce_limit'] > 0:
+            return 'TIP P{}/{}'.format(st['pierce'], st['pierce_limit'])
+        return ''
+
+    def _ensure_wear_ui(self):
+        if self._wear_ui_ready:
+            return True
+        try:
+            from PyQt5.QtCore import Qt
+            from PyQt5.QtWidgets import QFrame, QLabel
+
+            sb = self.h.w.statusbar
+            if sb is None:
+                return False
+            lbl = QLabel('TIP 0:00/3:00', sb)
+            lbl.setObjectName('arcrunner_tip_wear_label')
+            lbl.setAlignment(Qt.AlignVCenter | Qt.AlignLeft)
+            sep = QFrame(sb)
+            sep.setObjectName('arcrunner_tip_wear_sep')
+            sep.setFrameShape(QFrame.VLine)
+            sep.setFrameShadow(QFrame.Sunken)
+
+            # Right after the duty-cycle readout (duty inserts a separator at
+            # permanent index 1 and its widget at 2). Fall back to index 1.
+            idx = 1
+            duty = sb.findChild(QLabel, 'arcrunner_duty_label')
+            if duty is not None:
+                lay = sb.layout()
+                for i in range(lay.count()):
+                    item = lay.itemAt(i)
+                    wdg = item.widget() if item is not None else None
+                    if wdg is not None and (wdg is duty or wdg.isAncestorOf(duty)):
+                        idx = i + 1
+                        break
+                else:
+                    idx = 3
+            sb.insertPermanentWidget(idx, sep)
+            sb.insertPermanentWidget(idx + 1, lbl)
+            self._wear_label = lbl
+            self._wear_sep = sep
+            self._wear_ui_ready = True
+            return True
+        except Exception:
+            return False
+
+    def _update_wear(self):
+        st = self.wear_status()
+        if st['over'] and not self._wear_tripped:
+            self._wear_tripped = True
+            parts = []
+            if st['torch_over']:
+                parts.append('Torch on time {} / {}'.format(_hms(st['torch']), _hms(st['torch_limit'])))
+            if st['pierce_over']:
+                parts.append('Pierce count {} / {}'.format(st['pierce'], st['pierce_limit']))
+            self._log('Consumable wear warning: ' + ', '.join(parts) +
+                      ' - consumables have passed the wear limit (warning only)')
+        elif not st['over'] and self._wear_tripped:
+            # Totals reset (or limit raised): re-arm so the next trip is logged.
+            self._wear_tripped = False
+
+        if not self._ensure_wear_ui():
+            return
+        text = self._wear_indicator_text(st)
+        mode = 'off' if not text else ('warn' if st['over'] else 'normal')
+        if mode == 'off':
+            self._wear_label.hide()
+            self._wear_sep.hide()
+            return
+        self._wear_label.show()
+        self._wear_sep.show()
+        if mode != self._wear_last_mode:
+            if mode == 'warn':
+                self._wear_label.setStyleSheet(
+                    'font-family: "IBM Plex Mono"; font-size: 9.5pt; font-weight: 600; '
+                    'color: #ffb020; background: transparent; padding: 1px 2px;')
+            else:
+                self._wear_label.setStyleSheet(
+                    'font-family: "IBM Plex Mono"; font-size: 9.5pt; font-weight: 500; '
+                    'color: #5cff8d; background: transparent; padding: 1px 2px;')
+            self._wear_last_mode = mode
+        if text != self._wear_last_text:
+            self._wear_label.setText(text)
+            self._wear_last_text = text
+        tip = ['Consumable life (warning only, never pauses a job)']
+        if st['torch_limit'] > 0:
+            tip.append('Torch on time: {} / {}'.format(_hms(st['torch']), _hms(st['torch_limit'])))
+        if st['pierce_limit'] > 0:
+            tip.append('Pierce count: {} / {}'.format(st['pierce'], st['pierce_limit']))
+        if st['over']:
+            tip.append('Wear limit passed: replace the consumables and reset the totals.')
+        tip.append('Limits: [ARCRUNNER_TIP] in the prefs file.')
+        tip = '\n'.join(tip)
+        if self._wear_label.toolTip() != tip:
+            self._wear_label.setToolTip(tip)
+
     # ------------------------------------------------------------------ reset
     def reset_consumables(self, reason):
         before = self.totals_lines()
@@ -308,6 +523,16 @@ class TipChangeController:
         q.setAlignment(Qt.AlignCenter)
         q.setWordWrap(True)
         lay.addWidget(q)
+
+        try:
+            wear_lines = self.wear_warning_lines()
+        except Exception:
+            wear_lines = []
+        if wear_lines:
+            wl = QLabel('\n'.join(wear_lines), dlg)
+            wl.setObjectName('arcrunner_tip_wear')
+            wl.setAlignment(Qt.AlignCenter)
+            lay.addWidget(wl)
 
         grid = QGridLayout()
         grid.setHorizontalSpacing(28)
@@ -497,6 +722,11 @@ class TipChangeController:
                    for key, name, pin, sk, kind in CONSUMABLE_STATS):
                 self._baseline = {}
                 self._store_baseline()
+
+        try:
+            self._update_wear()
+        except Exception:
+            pass
 
     def _after_tip_change(self):
         resume_after = self._resume_held and self._paused()

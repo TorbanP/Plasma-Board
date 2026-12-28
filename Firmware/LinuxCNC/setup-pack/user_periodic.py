@@ -793,3 +793,99 @@ try:
 except Exception:
     pass
 # ---- end ArcRunner tip-change reset prompts ----
+
+
+# ---- ArcRunner bright current G-code line ----
+# While a program runs, QtPlasmaC marks the current G-code line in the G-code
+# display with a "background" marker. qtplasmac_handler.py set_color_styles()
+# paints that marker with COLOR_OPTIONS "Background Alt" (#0b140d), which is
+# almost the same as the display background (#050906), so the line is very hard
+# to see. This block makes the current line a solid phosphor-green bar
+# (#5cff8d) with dark text (#050906), like an inverted (lit) button.
+#
+# How it works:
+#   - The current-line marker (marker 0) background is set to #5cff8d. A
+#     background marker cannot change the text colour, so the text would be
+#     green on green.
+#   - A Scintilla indicator of style INDIC_TEXTFORE (indicator 20) is laid over
+#     the text of the marked line and draws that text in #050906.
+#   - Every pass, the block asks Scintilla which line carries marker 0
+#     (SCI_MARKERNEXT). That follows moveMarker(), highlight_line(), clicks on
+#     a line, and the marker being removed when a file is loaded or the
+#     display is cleared, without replacing any QtPlasmaC method.
+#   - The marker colour is re-applied every pass, so a SETTINGS colour change
+#     (which calls set_color_styles() again) cannot bring the dark colour back
+#     for longer than one ~100 ms cycle.
+# Only gcode_display is changed; the G-code editor keeps its stock look.
+# Background Alt itself is not changed. Everything is wrapped in try/except,
+# and if anything fails the block turns itself off and leaves the stock look.
+try:
+    if not getattr(self, '_arcrunnerGcodeHLOff', False) and \
+            getattr(getattr(self, 'w', None), 'gcode_display', None) is not None:
+        from PyQt5.QtGui import QColor as _ArQColor
+
+        _ar_hl = getattr(self, '_arcrunnerGcodeHL', None)
+        if _ar_hl is None:
+            _ar_hl = {'bar': '#5cff8d', 'text': '#050906', 'indic': 20,
+                      'styled': False, 'line': None, 'start': -1, 'end': -1}
+            self._arcrunnerGcodeHL = _ar_hl
+        _ar_gd = self.w.gcode_display
+        _ar_S = _ar_gd.SendScintilla
+        _ar_marker = int(_ar_gd.CURRENT_MARKER_NUM)
+        _ar_indic = _ar_hl['indic']
+
+        if not _ar_hl['styled']:
+            _ar_S(_ar_gd.SCI_INDICSETSTYLE, _ar_indic, _ar_gd.INDIC_TEXTFORE)
+            _ar_tc = _ArQColor(_ar_hl['text'])
+            # Scintilla colours are 0xBBGGRR
+            _ar_S(_ar_gd.SCI_INDICSETFORE, _ar_indic, _ar_tc.red() | (_ar_tc.green() << 8) | (_ar_tc.blue() << 16))
+            _ar_S(_ar_gd.SCI_INDICSETUNDER, _ar_indic, 0)
+            _ar_hl['styled'] = True
+
+        # Keep the bar colour, even after set_color_styles() reset it.
+        _ar_want = _ArQColor(_ar_hl['bar'])
+        # Set every pass: QScintilla 2.14 cannot read a marker colour back, and
+        # setting the same colour again does not repaint anything.
+        _ar_gd.setMarkerBackgroundColor(_ar_want, _ar_marker)
+
+        # Which line carries the current-line marker (-1 = none)?
+        _ar_line = _ar_S(_ar_gd.SCI_MARKERNEXT, 0, 1 << _ar_marker)
+        if _ar_line is None or _ar_line < 0:
+            _ar_start = _ar_end = -1
+        else:
+            _ar_start = _ar_S(_ar_gd.SCI_POSITIONFROMLINE, _ar_line)
+            _ar_end = _ar_S(_ar_gd.SCI_GETLINEENDPOSITION, _ar_line)
+
+        # Is the dark-text indicator already exactly on that line?
+        _ar_ok = True
+        if _ar_start != _ar_hl['start'] or _ar_end != _ar_hl['end']:
+            _ar_ok = False
+        elif _ar_start >= 0 and _ar_end > _ar_start:
+            if _ar_S(_ar_gd.SCI_INDICATORVALUEAT, _ar_indic, _ar_start) != 1 or \
+                    _ar_S(_ar_gd.SCI_INDICATOREND, _ar_indic, _ar_start) < _ar_end:
+                _ar_ok = False
+        elif _ar_start < 0:
+            # No marked line: make sure no dark text is left anywhere.
+            if _ar_S(_ar_gd.SCI_INDICATORALLONFOR, 0) & (1 << _ar_indic):
+                _ar_ok = False
+
+        if not _ar_ok:
+            _ar_S(_ar_gd.SCI_SETINDICATORCURRENT, _ar_indic)
+            _ar_S(_ar_gd.SCI_INDICATORCLEARRANGE, 0, _ar_S(_ar_gd.SCI_GETLENGTH))
+            if _ar_start >= 0 and _ar_end > _ar_start:
+                _ar_S(_ar_gd.SCI_SETINDICATORVALUE, 1)
+                _ar_S(_ar_gd.SCI_INDICATORFILLRANGE, _ar_start, _ar_end - _ar_start)
+            _ar_hl['line'], _ar_hl['start'], _ar_hl['end'] = _ar_line, _ar_start, _ar_end
+except Exception as _ar_hl_err:
+    self._arcrunnerGcodeHLOff = True
+    try:
+        _ar_gd = self.w.gcode_display
+        _ar_gd.SendScintilla(_ar_gd.SCI_SETINDICATORCURRENT, 20)
+        _ar_gd.SendScintilla(_ar_gd.SCI_INDICATORCLEARRANGE, 0, _ar_gd.SendScintilla(_ar_gd.SCI_GETLENGTH))
+    except Exception:
+        pass
+    try:
+        STATUS.emit('update-machine-log', 'G-code line highlight error: {}'.format(_ar_hl_err), 'TIME')
+    except Exception:
+        pass
+# ---- end ArcRunner bright current G-code line ----
