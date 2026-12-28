@@ -1443,6 +1443,7 @@ def generate_gcode(plans: List[CutPlan], kerf_width: float,
     nums = shape_numbers([pl.contour for pl in plans])
 
     # DIMPLE layer: all spots first, before any cutting, so the sheet is still intact.
+    has_cuts = any(pl.torch_path for pl in plans)
     if dimples:
         for n, c in enumerate(sorted(dimples, key=lambda c: c.orig_index), 1):
             cx, cy = dimple_center(c)
@@ -1454,6 +1455,12 @@ def generate_gcode(plans: List[CutPlan], kerf_width: float,
             lines.append(f"G1 X{SPOT_MOVE} {CUT_FEED_WORD}")
             lines.append("G90")
             lines.append("M5 $2")
+            lines.append("")
+        if has_cuts:
+            # Pause before cutting so the operator can swap from Marking/Dimpling
+            # consumables to cutting consumables and set the 45XP mode/amperage.
+            lines.append(";ArcRunner:consumable-pause dimple->cut")
+            lines.append("M0")
             lines.append("")
 
     for plan in plans:
