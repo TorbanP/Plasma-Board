@@ -82,7 +82,11 @@ try:
                 except Exception:
                     _ar_lead_in = None
             if _ar_lead_in is None:
-                _ar_lead_in = _ar_kc.default_lead_in_len(str(_ar_state.get("material_name", "")))
+                if hasattr(_ar_kc, "default_lead_in_len"):
+                    _ar_lead_in = _ar_kc.default_lead_in_len(str(_ar_state.get("material_name", "")))
+                else:
+                    # Older kerf_core still loaded in a running QtPlasmaC session
+                    _ar_lead_in = float(_ar_state.get("lead_in_len", 5.0))
 
             _ar_res = _ar_kc.process_gcode(
                 _ar_raw,
@@ -94,7 +98,7 @@ try:
                 overrides=_ar_file_ov,
                 material_name=str(_ar_state.get("material_name", "")),
                 require_marker=True,
-                placements=_ar_file_pl,
+                **({"placements": _ar_file_pl} if "placements" in _ar_kc.process_gcode.__code__.co_varnames else {}),
             )
 
             _ar_out_file = _ar_os.path.join(self.tmpPath, "arcrunner_kerf_filtered.ngc")
