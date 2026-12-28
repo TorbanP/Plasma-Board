@@ -497,6 +497,11 @@ QDialog#arcrunner_tip_dialog QPushButton#arcrunner_tip_motion {
     border: 2px solid #ffb020;
     min-height: 60px;
 }
+QDialog#arcrunner_tip_dialog QPushButton#arcrunner_tip_motion:disabled {
+    color: #6b5426;
+    background-color: #0d0a04;
+    border: 2px solid #4a3815;
+}
 QDialog#arcrunner_tip_dialog QPushButton#arcrunner_tip_motion:hover {
     color: #ffe3a3;
     background-color: #2e2009;
@@ -589,6 +594,9 @@ class TipChangeController:
         self._active_program_info = None
         self._handled_transitions = set()
         self._transition_return_pending = None
+        self._current_transition = None
+        self._job_seen_running = False
+        self._job_start_wait = 0
 
     # ------------------------------------------------------------------ utils
     def _log(self, msg):
@@ -1293,7 +1301,8 @@ class TipChangeController:
         lay.addWidget(q)
 
         current_id = self.installed_set()
-        selected = {'set_id': current_id if current_id in CONSUMABLE_SETS else None}
+        # Nothing is preselected, so the operator has to say which set went in.
+        selected = {'set_id': None}
         group = QButtonGroup(dlg)
         group.setExclusive(True)
 
@@ -1311,6 +1320,7 @@ class TipChangeController:
             b.setObjectName('arcrunner_tip_choice')
             b.setCheckable(True)
             b.setAutoDefault(False)
+            b.setFocusPolicy(Qt.NoFocus)
             b.setDefault(False)
             if sid == selected['set_id']:
                 b.setChecked(True)
@@ -1396,7 +1406,8 @@ class TipChangeController:
 
         loc = self._cc_location_text()
         note = QLabel(
-            'Pressing CHANGE TIP moves the torch to {}. No other button moves the machine.'.format(loc),
+            'Amber buttons move the machine. CHANGE TIP moves the torch to {}.\n'
+            'CONTINUE resumes the program.'.format(loc),
             dlg)
         note.setObjectName('arcrunner_tip_note')
         note.setAlignment(Qt.AlignCenter)
@@ -1434,7 +1445,8 @@ class TipChangeController:
         # Row 2: Continue / Stay Paused
         row2 = QHBoxLayout()
         row2.addStretch(1)
-        b_cont = QPushButton('CONTINUE TO {}'.format(to_phase['label'].upper()), dlg)
+        b_cont = QPushButton('CONTINUE TO {}\n(RESUMES PROGRAM)'.format(to_phase['label'].upper()), dlg)
+        b_cont.setObjectName('arcrunner_tip_motion')
         b_cont.setAutoDefault(False)
         b_cont.setDefault(False)
         def _cont(_checked=False):
@@ -1454,24 +1466,31 @@ class TipChangeController:
         row2.addStretch(1)
         lay.addLayout(row2)
 
-        # Default focus: CONTINUE if tip matches, else STAY PAUSED (safe, zero motion).
-        if installed == to_phase['set_id']:
-            b_cont.setDefault(True)
-            b_cont.setFocus(Qt.OtherFocusReason)
-        else:
-            b_stay.setDefault(True)
-            b_stay.setFocus(Qt.OtherFocusReason)
+        # Default focus is always STAY PAUSED, which never moves the machine.
+        b_stay.setDefault(True)
+        b_stay.setFocus(Qt.OtherFocusReason)
+
+        # plasmac may report its paused state a moment after the M0 pause.
+        from PyQt5.QtCore import QTimer
+        timer = QTimer(dlg)
+        timer.timeout.connect(lambda: b_cc.setEnabled(self._can_change_consumables()))
+        timer.start(200)
 
         self._dialog_open = True
         try:
             dlg.exec_()
         finally:
+            timer.stop()
             self._dialog_open = False
         return result['value']
 
     def _show_transition_dialog(self, tr):
         """Drive the phase-transition pause loop until operator moves torch, resumes, or stays paused."""
         to_phase = tr['to_phase']
+        self._current_transition = tr
+        if to_phase.get('kind') != 'dimple':
+            # Restore now so any later resume cuts at the material's pierce height.
+            self._restore_pierce_height('dimpling finished')
         while True:
             choice = self._ask_transition_dialog(tr)
             if choice == 'change_tip':
@@ -1575,6 +1594,9 @@ class TipChangeController:
             self._active_program_info = prog_info
             self._handled_transitions = set()
             self._transition_return_pending = None
+            self._current_transition = None
+            self._job_seen_running = False
+            self._job_start_wait = 0
             if prog_info.get('has_dimples') and prog_info.get('spotting'):
                 self._apply_spotting_settings(prog_info['spotting'])
 
@@ -1710,11 +1732,22 @@ class TipChangeController:
             self._cc_prompt_pending = False
             self._after_tip_change()
 
+        if self._active_program_info is not None and not self._idle():
+            self._job_seen_running = True
+        if self._current_transition is not None and not self._paused() and not self._changing():
+            self._current_transition = None
+
         # Check for phase-transition M0 pause (e.g. dimpling -> cutting).
         self._check_transition_pause()
 
         # When back to idle, restore any dimple-overridden pierce height & clear job state.
-        if self._idle() and not self._dialog_open:
+        # Allow a short grace period while a just-started program is still starting.
+        starting = False
+        if self._active_program_info is not None and not self._job_seen_running and self._idle():
+            self._job_start_wait += 1
+            starting = self._job_start_wait <= 20
+        if self._idle() and not self._dialog_open and not starting:
+            self._current_transition = None
             if self._saved_pierce_height is not None:
                 self._restore_pierce_height('job idle')
             if self._active_program_info is not None:
@@ -1737,7 +1770,7 @@ class TipChangeController:
     def _after_tip_change(self):
         resume_after = self._resume_held and self._paused()
         self._resume_held = False
-        pending_tr = self._transition_return_pending
+        pending_tr = self._transition_return_pending or self._current_transition
         self._transition_return_pending = None
 
         rec_id = pending_tr['to_phase']['set_id'] if pending_tr else None
