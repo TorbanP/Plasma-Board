@@ -230,6 +230,7 @@ try:
         ('toggle-halpin qtplasmac.units_toggle', 'Switch DRO and jog units between millimeters (G21) and inches (G20)'),
         ('open_manual.py', 'Open the ArcRunner Operator & Setup Manual (PDF)'),
         ('user-manual', 'Open the built-in LinuxCNC QtPlasmaC documentation'),
+        ('gcode_reference.py', 'Open the G-code cheat sheet: a plain-language reference of the LinuxCNC and QtPlasmaC G-codes (reference only)'),
         ('toggle-halpin qtplasmac.laser_touch', 'Toggle between Plasma Torch mode and 5 V Alignment Laser mode (applies the laser X/Y offset; synced with gamepad LB+A / LB+B)'),
     ]
     # G-code buttons are matched by name, because their coordinates can change.
@@ -237,6 +238,7 @@ try:
         'GOTO HOME': 'Rapid the torch to machine zero (X0 Y0) at safe Z height',
         'PARK': 'Move the gantry out of the way to a safe position for loading and unloading material',
         'SAFE PARK': 'Move the gantry out of the way to a safe position for loading and unloading material',
+        'SPARE': 'Reserved for a future button',
     }
     if self.w.chk_tool_tips.isChecked():
         try:
@@ -375,19 +377,29 @@ except Exception:
     pass
 # ---- end ArcRunner wider axis zero menu ----
 
-# ---- ArcRunner taller BUTTONS panel (8 rows of 2 below EDIT / MDI) ----
+# ---- ArcRunner BUTTONS panel (8 rows of 2 below EDIT / MDI, plus a bottom row) ----
 # QtPlasmaC runs user_periodic.py about every 100 ms, inside the screen.
 # With LASER HEIGHT removed and UNITS MM moved to the DRO top bar, the BUTTONS
 # panel has 16 user buttons (slots 1-16, 8 rows of 2) plus EDIT / MDI.
-# Slots 17-20 are empty; this hides them so their two rows take no space.
+# Slots 17 and 18 (GOTO HOME, CUT SETUP) live in the DRO top bar, so grid row 9
+# is empty.
+# Dec 28, 2026: slots 19 and 20 (grid row 10) are the new bottom row:
+#   19 = G-CODE REF, opens gcode_reference.py (the G-code cheat sheet)
+#   20 = SPARE, a placeholder kept for a future button; it is always disabled.
+# So the panel now shows 10 rows: EDIT / MDI + 8 rows of slots 1-16 + the new row.
+# The BUTTONS section keeps its size, so the 10 rows share the height that 9 rows
+# used before and each button gets a little shorter (about 57 px instead of about
+# 64 px on a 1080p screen).
 # Every button in the grid is locked to at most 40 px high in qtplasmac.ui, which
-# left an empty gap under the last row. This lifts that limit on EDIT, MDI and
-# button_1..button_16, lets them expand vertically, and gives grid rows 0-8 the
-# same stretch, so the 9 rows grow evenly and fill the panel down to the bottom.
+# left an empty gap under the last row. This lifts that limit on EDIT, MDI,
+# button_1..button_16, button_19 and button_20, lets them expand vertically, and
+# gives their grid rows the same stretch, so the rows share the height evenly and
+# fill the panel down to the bottom. The minimum height stays 40 px, because the
+# buttons are still taller than that.
 # QtPlasmaC hides user buttons itself when the BUTTONS panel is resized
-# (size_changed, based on the EDIT button height). With taller buttons it would
-# think fewer rows fit and hide slots 15-16, so size_changed is replaced once by
-# a version that always shows slots 1-16 and hides 17-20.
+# (size_changed, based on the EDIT button height). With the rows sharing the
+# height it would think fewer rows fit and hide some slots, so size_changed is
+# replaced once by a version that always shows slots 1-16 and 19-20.
 # Nothing under /usr/share/qtvcp is modified.
 try:
     from PyQt5.QtWidgets import QSizePolicy as _QSP
@@ -397,15 +409,13 @@ try:
                 _self.w['button_{}'.format(_n)].show()
             _self.w['button_17'].show()
             _self.w['button_18'].show()
-            for _n in range(19, 21):
-                _self.w['button_{}'.format(_n)].hide()
+            _self.w['button_19'].show()
+            _self.w['button_20'].show()
         self.size_changed = _arcrunner_size_changed
         self._arcrunner_btn_size_hooked = True
-    for _n in range(19, 21):
-        _hb = self.w['button_{}'.format(_n)]
-        if not _hb.isHidden():
-            _hb.hide()
-    _tall = [self.w['file_edit'], self.w['mdi_show']] + [self.w['button_{}'.format(_n)] for _n in range(1, 17)]
+    _tall = ([self.w['file_edit'], self.w['mdi_show']]
+             + [self.w['button_{}'.format(_n)] for _n in range(1, 17)]
+             + [self.w['button_19'], self.w['button_20']])
     for _tb in _tall:
         if _tb.isHidden():
             _tb.show()
@@ -417,6 +427,12 @@ try:
         if _sp.verticalPolicy() != _QSP.Expanding:
             _sp.setVerticalPolicy(_QSP.Expanding)
             _tb.setSizePolicy(_sp)
+    # Slot 20 is the SPARE placeholder. QtPlasmaC enables external-command
+    # buttons whenever they have a code, so keep it disabled on every cycle.
+    # A disabled button ignores presses, so it does nothing.
+    _spare = self.w['button_20']
+    if _spare.isEnabled():
+        _spare.setEnabled(False)
     # The BUTTONS frame is a vertical box: title, button grid, then a vertical
     # spacer (verticalSpacer) that soaks up all spare height. Shrink that spacer
     # to nothing and give the grid the stretch, so the grid gets the full height.
@@ -432,15 +448,16 @@ try:
                 _spi.changeSize(0, 0, _QSP.Minimum, _QSP.Fixed)
                 _bfl.invalidate()
     _bg = self.w['button_grid']
-    for _r in range(0, 9):
+    # Rows 0-8: EDIT / MDI and slots 1-16. Row 9: empty (slots 17-18 moved out).
+    # Row 10: slots 19-20, the new bottom row.
+    for _r in list(range(0, 9)) + [10]:
         if _bg.rowStretch(_r) != 1:
             _bg.setRowStretch(_r, 1)
-    for _r in range(9, 11):
-        if _bg.rowStretch(_r) != 0:
-            _bg.setRowStretch(_r, 0)
+    if _bg.rowStretch(9) != 0:
+        _bg.setRowStretch(9, 0)
 except Exception:
     pass
-# ---- end ArcRunner taller BUTTONS panel ----
+# ---- end ArcRunner BUTTONS panel ----
 
 
 # ---- ArcRunner GOTO HOME in the DRO top bar ----
