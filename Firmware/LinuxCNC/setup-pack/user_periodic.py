@@ -221,6 +221,7 @@ try:
         ('cut-type', 'Return to normal G-code program cutting mode'),
         ('torch-pulse', 'Fire the plasma torch for 0.5 s in place to test arc and air'),
         ('band_frame.py', 'Trace a rubber-band outline (the tightest outline) around the cut paths of the loaded program with the torch off'),
+        ('cut_setup.py', 'Open the ArcRunner Cut Setup window to review kerf offsets, cut directions, and lead-ins for the loaded LightBurn file'),
         ('framing', 'Dry-run the outer bounding box (rectangle) of the loaded part with the torch off'),
         ('change-consumables', 'While paused, move the torch to the front edge to change consumables; press again to return'),
         ('toggle-halpin qtplasmac.ext_out_0', 'Open the sub-tank air valve (OUT4) to raise the water table level'),
@@ -380,11 +381,12 @@ try:
             for _n in range(1, 17):
                 _self.w['button_{}'.format(_n)].show()
             _self.w['button_17'].show()
-            for _n in range(18, 21):
+            _self.w['button_18'].show()
+            for _n in range(19, 21):
                 _self.w['button_{}'.format(_n)].hide()
         self.size_changed = _arcrunner_size_changed
         self._arcrunner_btn_size_hooked = True
-    for _n in range(18, 21):
+    for _n in range(19, 21):
         _hb = self.w['button_{}'.format(_n)]
         if not _hb.isHidden():
             _hb.hide()
@@ -578,7 +580,7 @@ try:
             if _sp is not None:
                 _row.takeAt(_i)
         _hh = self.w['home_all'].height()
-        _btns = [self.w['button_17'], self.w['wcs_button'], getattr(self, '_arcrunner_units_btn', None),
+        _btns = [self.w['button_17'], self.w['button_18'], self.w['wcs_button'], getattr(self, '_arcrunner_units_btn', None),
                  self.w['camera'], self.w['laser']]
         for _b in _btns:
             if _b is None:
@@ -793,6 +795,39 @@ try:
 except Exception:
     pass
 # ---- end ArcRunner tip-change reset prompts ----
+
+# ---- ArcRunner CUT SETUP button (slot 18) in the DRO top bar ----
+try:
+    _cs = self.w['button_18']
+    if not getattr(self, '_arcrunner_cut_setup_moved', False):
+        _row = self.w['frame_10'].layout()
+        _wcs_i = -1
+        for _i in range(_row.count()):
+            if _row.itemAt(_i).widget() is self.w['wcs_button']:
+                _wcs_i = _i
+                break
+        if _wcs_i >= 0:
+            _grid = self.w['button_grid']
+            _grid.removeWidget(_cs)
+            _cs.setParent(self.w['frame_10'])
+            _ha = self.w['home_all']
+            _cs.setFixedHeight(_ha.height() if _ha.height() >= 30 else 40)
+            _cs.setFont(_ha.font())
+            _row.insertWidget(_wcs_i, _cs)
+            _cs.show()
+            self._arcrunner_cut_setup_moved = True
+except Exception:
+    pass
+# ---- end ArcRunner CUT SETUP button ----
+
+# ---- ArcRunner LightBurn kerf filter tick ----
+try:
+    if getattr(self, 'arcrunnerKerf', None) is not None:
+        self.arcrunnerKerf.tick()
+except Exception:
+    pass
+# ---- end ArcRunner LightBurn kerf filter tick ----
+
 
 
 # ---- ArcRunner bright current G-code line ----

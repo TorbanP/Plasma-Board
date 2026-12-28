@@ -635,3 +635,25 @@ except Exception as _ar_tip_err:
     except Exception:
         pass
 # ---- end ArcRunner tip-change reset prompts ----
+
+# ---- ArcRunner LightBurn kerf and speed filter (Cut Setup) ----
+# Loads KerfController from kerf_review.py. Opens the CUT SETUP dialog when a
+# marked LightBurn file (;ARCRUNNER KERF) is loaded, syncs live kerf width and
+# lead preferences to /tmp/qtplasmac/arcrunner_kerf_state.json for custom_filter.py,
+# and auto-reloads when material or kerf width changes while idle.
+# user_periodic.py calls self.arcrunnerKerf.tick() every ~100 ms.
+try:
+    import os as _ar_kerf_os
+    import sys as _ar_kerf_sys
+    _ar_kerf_dir = getattr(self.PATHS, 'CONFIGPATH', '') or _ar_kerf_os.getcwd()
+    if _ar_kerf_dir and _ar_kerf_dir not in _ar_kerf_sys.path:
+        _ar_kerf_sys.path.insert(0, _ar_kerf_dir)
+    import kerf_review as _ar_kerf_mod
+    self.arcrunnerKerf = _ar_kerf_mod.KerfController(self, hal, STATUS, linuxcnc, ACTION)
+except Exception as _ar_kerf_err:
+    self.arcrunnerKerf = None
+    try:
+        STATUS.emit('update-machine-log', 'Kerf filter init error: {}'.format(_ar_kerf_err), 'TIME')
+    except Exception:
+        pass
+# ---- end ArcRunner LightBurn kerf and speed filter ----

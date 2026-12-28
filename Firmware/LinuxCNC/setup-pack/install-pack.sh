@@ -151,6 +151,8 @@ cp -f "$PACK_DIR/open_manual.py" "$CFG/open_manual.py"
 chmod +x "$CFG/open_manual.py"
 cp -f "$PACK_DIR/band_frame.py" "$CFG/band_frame.py"
 chmod +x "$CFG/band_frame.py"
+cp -f "$PACK_DIR/cut_setup.py" "$CFG/cut_setup.py"
+chmod +x "$CFG/cut_setup.py"
 if [ -f "$PACK_DIR/ArcRunner_Manual.pdf" ]; then
     cp -f "$PACK_DIR/ArcRunner_Manual.pdf" "$CFG/ArcRunner_Manual.pdf"
 elif [ -f "$PACK_DIR/../ArcRunner_Manual.pdf" ]; then
@@ -330,6 +332,8 @@ layout = [
     ("QT\\MANUAL", "user-manual"),
     # Slot 17: GOTO HOME, shown in the DRO top bar next to HOME ALL.
     keep("GOTO\\HOME", home_code),
+    # Slot 18: CUT SETUP, shown in the DRO top bar beside GOTO HOME.
+    ("CUT\\SETUP", "%./cut_setup.py"),
 ]
 
 for slot, (name, code) in enumerate(layout, start=1):
@@ -348,7 +352,7 @@ PY
 # qtplasmac_custom.py creates qtplasmac.laser_touch and qtplasmac.units_toggle at startup.
 # user_periodic.py rewrites the TORCH MODE / LASER MODE label (found by its code) and the
 # DRO top bar UNITS MM / UNITS INCH label every ~100 ms.
-for f in qtplasmac_custom.py user_periodic.py duty_cycle.py tip_change.py arcrunner_postgui.hal; do
+for f in qtplasmac_custom.py user_periodic.py duty_cycle.py tip_change.py kerf_core.py kerf_review.py custom_filter.py arcrunner_postgui.hal; do
     if [ ! -f "$PACK_DIR/$f" ]; then
         echo "Missing $PACK_DIR/$f"
         exit 1
@@ -384,6 +388,15 @@ if [ -f "$CFG/tip_change.py" ] && ! cmp -s "$PACK_DIR/tip_change.py" "$CFG/tip_c
 fi
 cp -f "$PACK_DIR/tip_change.py" "$CFG/tip_change.py"
 echo "Tip-change reset prompts -> $CFG/tip_change.py"
+
+# ArcRunner LightBurn kerf and speed filter (kerf_core.py, kerf_review.py, custom_filter.py).
+for kf in kerf_core.py kerf_review.py custom_filter.py; do
+    if [ -f "$CFG/$kf" ] && ! cmp -s "$PACK_DIR/$kf" "$CFG/$kf"; then
+        backup "$CFG/$kf"
+    fi
+    cp -f "$PACK_DIR/$kf" "$CFG/$kf"
+done
+echo "LightBurn kerf filter -> $CFG/{kerf_core.py,kerf_review.py,custom_filter.py}"
 
 # arcrunner_postgui.hal: always loaded (safe without the gamepad).
 if [ -f "$CFG/arcrunner_postgui.hal" ] && ! cmp -s "$PACK_DIR/arcrunner_postgui.hal" "$CFG/arcrunner_postgui.hal"; then
@@ -663,6 +676,52 @@ def key_of(line):
 
 def value_of(line):
     return line.strip().split("=", 1)[1].strip()
+
+
+# ---- [FILTER] .gc support for LightBurn exports ----
+flt_file = effective_section_file("FILTER")
+if flt_file is None:
+    flt_file = ini
+    lines = load(flt_file)
+    idx = next((i for i, l in enumerate(lines) if re.match(r"\s*#\s*INCLUDE", l, re.I)), len(lines))
+    lines[idx:idx] = [
+        "[FILTER]",
+        "PROGRAM_EXTENSION = .ngc,.nc,.tap,.gc GCode File (*.ngc, *.nc, *.tap, *.gc)",
+        "ngc = qtplasmac_gcode",
+        "nc = qtplasmac_gcode",
+        "tap = qtplasmac_gcode",
+        "gc = qtplasmac_gcode",
+        "",
+    ]
+    print(f"INI [FILTER] section created in {flt_file} with .gc support")
+else:
+    lines = load(flt_file)
+    a, b = find_section(lines, "FILTER")
+    pe_hit = next((i for i in range(a + 1, b) if key_of(lines[i]) == "PROGRAM_EXTENSION"), None)
+    if pe_hit is None:
+        j = section_end_for_insert(lines, a, b)
+        lines.insert(j, "PROGRAM_EXTENSION = .ngc,.nc,.tap,.gc GCode File (*.ngc, *.nc, *.tap, *.gc)")
+        b += 1
+        print(f"INI [FILTER] PROGRAM_EXTENSION added with .gc in {flt_file}")
+    else:
+        cur_pe = value_of(lines[pe_hit])
+        if ".gc" not in cur_pe.lower().split()[0].split(","):
+            parts = cur_pe.split(None, 1)
+            exts = parts[0] + ",.gc"
+            desc = parts[1] if len(parts) > 1 else "GCode File"
+            if "*.gc" not in desc.lower() and ")" in desc:
+                desc = desc.replace(")", ", *.gc)", 1)
+            lines[pe_hit] = f"PROGRAM_EXTENSION = {exts} {desc}"
+            print(f"INI [FILTER] PROGRAM_EXTENSION updated with .gc in {flt_file}")
+        else:
+            print(f"INI [FILTER] PROGRAM_EXTENSION already includes .gc in {flt_file}")
+    gc_hit = next((i for i in range(a + 1, b) if key_of(lines[i]) == "GC"), None)
+    if gc_hit is None:
+        j = section_end_for_insert(lines, a, b)
+        lines.insert(j, "gc = qtplasmac_gcode")
+        print(f"INI [FILTER] gc = qtplasmac_gcode (added in {flt_file})")
+    else:
+        print(f"INI [FILTER] gc = {value_of(lines[gc_hit])} (already set in {flt_file})")
 
 # ---- [RS274NGC] SUBROUTINE_PATH ----
 sub_dir = "~/linuxcnc/nc_files/subroutines"   # LinuxCNC expands ~/ to $HOME
