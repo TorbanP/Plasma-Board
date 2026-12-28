@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import math
+import inspect
 import os
 import time
 from typing import Dict, List, Optional, Tuple
@@ -1111,7 +1112,19 @@ class KerfController:
                     return _orig(widget, fname, *a, **kw)
 
                 open_wrapper._arcrunner_kerf_wrapped = True
-                setattr(cls, name, open_wrapper)
+                if inspect.ismethod(orig):
+                    # QtPlasmaC stores bound handler methods (self.new_load) on these
+                    # classes, so the widget instance is not passed as an argument.
+                    def bound_wrapper(fname=None, *a, _orig=orig, **kw):
+                        if fname is not None:
+                            self._internal_reload = False
+                            self._user_open = True
+                        return _orig(fname, *a, **kw)
+
+                    bound_wrapper._arcrunner_kerf_wrapped = True
+                    setattr(cls, name, staticmethod(bound_wrapper))
+                else:
+                    setattr(cls, name, open_wrapper)
             except Exception:
                 pass
 
