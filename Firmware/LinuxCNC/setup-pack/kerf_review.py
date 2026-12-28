@@ -60,8 +60,8 @@ C_AMB = "#ffc23d"
 C_RED = "#ff4d4d"
 C_METAL = "#1b2b20"
 C_DIMPLE = "#f5f5f5"   # dimple (spotting) markers
-C_MARK_AIR = "#ffe047"     # MARKAIR layer (yellow-gold, dot-dash)
-C_MARK_ARGON = "#a78bfa"   # MARKARGON layer (violet, dotted)
+C_MARK_AIR = "#ffe047"     # MARKAIR layer (yellow-gold, solid)
+C_MARK_ARGON = "#a78bfa"   # MARKARGON layer (violet, solid)
 
 _FONTS_LOADED = False
 
@@ -454,7 +454,7 @@ class CutCanvasWidget(QWidget):
                 p.setBrush(QBrush(dcol))
                 p.drawEllipse(q, 2.0, 2.0)
 
-        # 2c. Marking paths (MARKAIR & MARKARGON): exact drawn path, distinct color & line style.
+        # 2c. Marking paths (MARKAIR & MARKARGON): exact drawn path, solid line, distinct color.
         # Not clickable, not flippable, no leads.
         marks = [c for c in self._result.contours if kc.is_mark(c)]
         if marks:
@@ -462,12 +462,10 @@ class CutCanvasWidget(QWidget):
                 if len(c.points) < 2:
                     continue
                 if c.role == "mark_argon":
-                    pen = QPen(QColor(C_MARK_ARGON), 2.6, Qt.CustomDashLine)
-                    pen.setDashPattern([2, 4])
+                    pen = QPen(QColor(C_MARK_ARGON), 2.4, Qt.SolidLine)
                     pen.setCapStyle(Qt.RoundCap)
                 else:
-                    pen = QPen(QColor(C_MARK_AIR), 2.4, Qt.CustomDashLine)
-                    pen.setDashPattern([8, 3, 2, 3])
+                    pen = QPen(QColor(C_MARK_AIR), 2.4, Qt.SolidLine)
                     pen.setCapStyle(Qt.RoundCap)
                 p.setBrush(Qt.NoBrush)
                 p.setPen(pen)
@@ -550,9 +548,8 @@ class LegendWidget(QWidget):
         p.drawText(x + 17, y + 4, "Dimple")
         x += 17 + fm.horizontalAdvance("Dimple") + gap
 
-        # Mark Air (dot-dash yellow-gold)
-        pen_air = QPen(QColor(C_MARK_AIR), 2.2, Qt.CustomDashLine)
-        pen_air.setDashPattern([7, 3, 2, 3])
+        # Mark Air (solid yellow-gold)
+        pen_air = QPen(QColor(C_MARK_AIR), 2.2, Qt.SolidLine)
         pen_air.setCapStyle(Qt.RoundCap)
         p.setPen(pen_air)
         p.drawLine(x, y, x + line_w, y)
@@ -560,9 +557,8 @@ class LegendWidget(QWidget):
         p.drawText(x + line_w + 5, y + 4, "Mark Air")
         x += line_w + 5 + fm.horizontalAdvance("Mark Air") + gap
 
-        # Mark Argon (dotted violet)
-        pen_arg = QPen(QColor(C_MARK_ARGON), 2.4, Qt.CustomDashLine)
-        pen_arg.setDashPattern([2, 4])
+        # Mark Argon (solid violet)
+        pen_arg = QPen(QColor(C_MARK_ARGON), 2.4, Qt.SolidLine)
         pen_arg.setCapStyle(Qt.RoundCap)
         p.setPen(pen_arg)
         p.drawLine(x, y, x + line_w, y)
