@@ -13,7 +13,9 @@
 #
 # GO moves only that axis with an absolute rapid in the active work coordinate
 # system:  G90 G0 <axis><value>
-# The value is in the units the DRO shows (the interpreter units, G21/G20).
+# The value is in the units the DRO readout shows. QtPlasmaC can switch the DRO
+# to a loaded file's units without changing G20/G21, so the target is converted
+# into the interpreter's current units before it is sent.
 #
 # Laser mode: the DRO readout is NOT shifted in LASER MODE. dro_units.py only
 # switches G20/G21, and neither qtplasmac_custom.py nor user_periodic.py changes
@@ -214,7 +216,8 @@ def _make_dialog_class():
         # ---- display ----
         def refresh_labels(self):
             inch = self.ctl.display_inch()
-            unit = 'in' if inch else 'mm'
+            self.inch = inch
+            unit = 'deg' if self.axis in 'abc' else ('in' if inch else 'mm')
             self.title.setText('GO TO {} ({})'.format(self.axis.upper(), unit))
             cur = self.ctl.displayed_position(self.axis)
             self.current.setText('{} {}'.format(fmt(cur, inch), unit) if cur is not None else '--')
@@ -250,6 +253,12 @@ def _make_dialog_class():
             if value is None:
                 self.say('Enter a {} position first.'.format(self.axis.upper()))
                 return
+            if self.ctl.display_inch() != self.inch:
+                self.refresh_labels()
+                self.entry = ''
+                self.entry_lbl.setText(' ')
+                self.say('Units changed. Enter the position again.')
+                return
             ok, why = self.ctl.request_move(self.axis, value)
             if ok:
                 self.accept()
@@ -259,7 +268,7 @@ def _make_dialog_class():
 
         def refresh_current_only(self):
             inch = self.ctl.display_inch()
-            unit = 'in' if inch else 'mm'
+            unit = 'deg' if self.axis in 'abc' else ('in' if inch else 'mm')
             cur = self.ctl.displayed_position(self.axis)
             self.current.setText('{} {}'.format(fmt(cur, inch), unit) if cur is not None else '--')
 
@@ -290,6 +299,12 @@ class AxisGotoController:
 
     def display_inch(self):
         try:
+            dro = self.h.w['dro_x']
+            if hasattr(dro, 'display_units_mm'):
+                return not dro.display_units_mm
+        except Exception:
+            pass
+        try:
             return self._stat().program_units == 1      # 1 = inch, 2 = mm
         except Exception:
             return False
@@ -298,9 +313,8 @@ class AxisGotoController:
         """Factor: machine units -> displayed units."""
         s = self._stat()
         lu = s.linear_units or 1.0          # machine units per mm
-        if s.program_units == 1:            # DRO in inches
-            return lu / 25.4
-        return lu                           # DRO in mm
+        per_mm = 1.0 / lu
+        return per_mm / 25.4 if self.display_inch() else per_mm
 
     def _machine_per_display(self):
         f = self._display_per_machine()
@@ -310,7 +324,7 @@ class AxisGotoController:
         """Torch work position of each axis, in displayed units."""
         _abs, rel, _dtg = self.status.get_position()
         f = self._display_per_machine()
-        return [rel[i] * f for i in range(9)]
+        return [rel[i] * (f if i < 3 or i > 5 else 1.0) for i in range(9)]
 
     def displayed_position(self, axis):
         """What the DRO readout for this axis shows, as a number (displayed units)."""
@@ -336,6 +350,8 @@ class AxisGotoController:
             return 0.0
         diff = shown - torch
         tol = 0.0006 if self.display_inch() else 0.0015    # readout rounding
+        if idx in (3, 4, 5):
+            tol = 0.006
         return diff if abs(diff) > tol else 0.0
 
     def ready(self):
@@ -460,13 +476,14 @@ class AxisGotoController:
         idx = AXIS_INDEX[axis]
         _abs, rel, _dtg = self.status.get_position()
         work = list(rel[:9])                          # machine units
-        work[idx] = target_work_disp * self._machine_per_display()
+        angular = idx in (3, 4, 5)
+        work[idx] = target_work_disp * (1.0 if angular else self._machine_per_display())
         mach = work_to_machine(work, list(s.g5x_offset), list(s.g92_offset),
                                list(s.tool_offset), float(s.rotation_xy or 0.0))
         now = list(s.actual_position[:9])
-        inch = s.program_units == 1
-        unit = 'in' if inch else 'mm'
-        k = self._display_per_machine()
+        inch = self.display_inch()
+        unit = 'deg' if angular else ('in' if inch else 'mm')
+        k = 1.0 if angular else self._display_per_machine()
         eps = 1e-4
         names = {0: 'X', 1: 'Y', 2: 'Z', 3: 'A', 4: 'B'}
         for j in range(9):
@@ -501,9 +518,17 @@ class AxisGotoController:
         lc = self.linuxcnc
         prev_mode = s.task_mode
         g91 = 910 in tuple(s.gcodes)
-        inch = s.program_units == 1
-        num = ('{:.4f}' if inch else '{:.3f}').format(target_work)
-        cmd = 'G90 G0 {}{}'.format(axis.upper(), num)
+        inch = self.display_inch()
+        interp_inch = s.program_units == 1
+        if idx in (3, 4, 5):
+            num = '{:.3f}'.format(target_work)
+        elif inch == interp_inch:
+            num = ('{:.4f}' if inch else '{:.3f}').format(target_work)
+        elif inch:
+            num = '{:.4f}'.format(target_work * 25.4)
+        else:
+            num = '{:.5f}'.format(target_work / 25.4)
+        cmd = '{} G90 G0 {}{}'.format('G20' if interp_inch else 'G21', axis.upper(), num)
         action = self.action
         if action is None:
             from qtvcp.core import Action
