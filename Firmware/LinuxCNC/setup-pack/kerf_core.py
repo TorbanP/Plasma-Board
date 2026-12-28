@@ -45,7 +45,6 @@ LAYER_COMMENT_RE = re.compile(r"^\s*(?:;|\()\s*layer\b[ \t:]*(.*?)\s*\)?\s*$", r
 
 # QtPlasmaC spotting (dimple) block, per the QtPlasmaC manual.
 SPOT_MOVE = "0.000001"
-SPOT_FEED = "99999"
 CUT_FEED_WORD = "F#<_hal[plasmac.cut-feed-rate]>"
 
 
@@ -1451,10 +1450,10 @@ def generate_gcode(plans: List[CutPlan], kerf_width: float,
             lines.append(f"G0 X{_fmt(cx)} Y{_fmt(cy)}")
             lines.append("M3 $2 S1")
             lines.append("G91")
-            lines.append(f"G1 X{SPOT_MOVE} F{SPOT_FEED}")
+            # Use the material feed so QtPlasmaC does not warn about a mismatched feed.
+            lines.append(f"G1 X{SPOT_MOVE} {CUT_FEED_WORD}")
             lines.append("G90")
             lines.append("M5 $2")
-            lines.append(CUT_FEED_WORD)
             lines.append("")
 
     for plan in plans:
