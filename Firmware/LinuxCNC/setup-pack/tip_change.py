@@ -2,65 +2,57 @@
 #
 # Responsibilities:
 #
-#   1. Installed consumable tracking (persisted in [ARCRUNNER_TIP] prefs):
-#      Tracks which Hypertherm Powermax 45XP mechanized consumable set is
-#      installed: Standard 45A (220941 / 220817), FineCut (220930 / 220955 or
-#      220948), or Marking / Dimpling (420415 / 420542). Asked whenever the
-#      tip is changed (CHANGE TIP or CYCLE START -> YES) or when unknown.
+#   1. Installed consumable tracking & per-set wear totals (persisted in
+#      [ARCRUNNER_TIP] prefs, keyed by machine profile and consumable set):
+#      Tracks which mechanized consumable set is installed (from the active
+#      plasma_machine.py profile, default Powermax 45XP: Standard 45A, FineCut,
+#      Marking / Dimpling) and keeps separate wear totals (pierce count, torch
+#      on time, cut time, cut length) for the current tip of each set so
+#      operators can swap back and forth until a tip wears out. Totals for a
+#      set reset ONLY when the operator chooses NEW TIP (RESET TOTALS).
 #
 #   2. Job-start setup & mismatch check (CYCLE START button, Ctrl+R, external
 #      HAL ext_run / ext_run_pause):
-#      Inspects the loaded program (M3 $2 dimples, M3 $0 cuts, optional
-#      ;ArcRunner:phase= markers for future marking layers) and the selected
-#      material (45A-STD, 40A-FINECUT, 45A-FINECUT and CUT_AMPS). Shows the
-#      required consumable set with part numbers, 45XP Mode (Cut or
-#      Gouge / Marking), and Amperage, and warns (without hard-locking) if the
-#      wrong tip is installed. Asks "Was the tip changed before this job?"
-#      (YES resets totals & asks which set; NO keeps totals & starts; CANCEL
-#      aborts). Skipped on dry runs (TORCH ON ENABLE off), run-from-line, and
-#      CYCLE RESUME.
+#      Inspects the loaded program (M3 $2 dimples, ;ArcRunner:phase=mark
+#      sections with gas/amps, and M3 $0 cuts) and the selected cutting
+#      material. Shows required consumable set with part numbers, mode, gas,
+#      amperage, and optional air-pressure reminder. Warns if wrong tip is
+#      installed. Skipped on dry runs, run-from-line, and CYCLE RESUME.
 #
-#   3. Dimpling spotting parameters (Hypertherm 45XP Air Dimpling chart):
-#      Mild steel & stainless: 6.4 mm, 50 ms, 10 A.
-#      Aluminum: 3.2 mm, 150 ms, 10 A.
-#      Automatically sets plasmac spotting_time and pierce_height for the
-#      spotting phase without altering materials_box, and restores the cutting
-#      pierce_height before cutting or when the job ends/aborts.
+#   3. Dimpling spotting parameters & original material recovery:
+#      Applies profile dimpling height & spotting time without altering
+#      materials_box, restores cutting pierce height before marking/cutting or
+#      when idle/aborted, and restores the original cutting material if a job
+#      stops or aborts while a temporary marking material (>= 1000000) is active.
 #
-#   4. Phase-transition pause (e.g. dimpling -> cutting, or future marking ->
-#      cutting):
-#      When the program pauses at M0 between phases, opens a modal dialog
-#      showing the next phase's consumables (with part numbers), 45XP Mode,
-#      and Amperage. Never moves the machine automatically. Includes a clearly
-#      labelled CHANGE TIP button that moves the torch via QtPlasmaC's
-#      change-consumables (X100 Y100 F3000), asks which set was installed when
-#      the torch returns, and resumes only when the operator taps CONTINUE.
+#   4. Phase-transition pause (dimpling -> marking, MARKAIR -> MARKARGON,
+#      marking -> cutting, dimpling -> cutting):
+#      When the program pauses at M0 between phases that differ in consumable
+#      set, mode, gas, or amperage, opens a modal dialog with zero automatic
+#      motion. Omits CHANGE TIP when only gas or amperage changes. Every button
+#      that moves the machine is amber and explicitly says so.
 #
-#   5. Consumable-life totals, mid-job baseline correction, and wear warning
-#      (amber status-bar "TIP used/limit" readout + dialog warning).
+#   5. Per-set wear warning (status-bar "TIP used/limit" readout + dialog warning).
 #
 # Loaded by qtplasmac_custom.py; user_periodic.py calls tick() about every 100 ms.
 # No system .ui or handler file is modified.
 
 import os
 import re
+import time
+
+try:
+    import plasma_machine as _pm
+except Exception:
+    _pm = None
 
 PREFS_SECTION = 'ARCRUNNER_TIP'
-
-# ============================================================================
-# CONSUMABLE WEAR LIMITS - edit here, or override in the [ARCRUNNER_TIP] prefs
-# ============================================================================
-# Hypertherm Powermax 45XP manual: mechanized consumables last about 3 to 5
-# hours of actual arc-on time. Torch on time is the arc-on measure; the default
-# is the low end, 3 hours. 0 disables the torch-time limit.
-WEAR_TORCH_HOURS = 3.0
-# Optional pierce-count limit. 0 = disabled (Hypertherm gives no pierce number).
-WEAR_PIERCE_LIMIT = 0
 
 # Prefs keys in [ARCRUNNER_TIP]
 PREF_WEAR_TORCH_HOURS = 'Wear limit torch hours'
 PREF_WEAR_PIERCE_LIMIT = 'Wear limit pierce count'
 PREF_INSTALLED_SET = 'Installed consumable set'
+PREF_PER_SET_MIGRATED = 'Per-set migrated'
 
 # key -> (prefs name, HAL pin, statsSaved key, kind)
 CONSUMABLE_STATS = (
@@ -70,62 +62,124 @@ CONSUMABLE_STATS = (
     ('length', 'Cut length', 'plasmac.cut-length', 'length', 'length'),
 )
 
-# ============================================================================
-# HYPERTHERM POWERMAX 45XP MECHANIZED CONSUMABLE SETS (Manual 809240)
-# ============================================================================
-CONSUMABLE_SET_ORDER = ('std_45a', 'finecut', 'marking')
-
-CONSUMABLE_SETS = {
-    'std_45a': {
-        'id': 'std_45a',
-        'name': 'Standard 45A',
-        'nozzle': '220941',
-        'shield': '220817',
-        'cap': '220854',
-        'cap_ohmic': '220953',
-        'electrode': '220842',
-        'swirl': '220857',
-        'parts_line1': 'Nozzle 220941  |  Shield 220817',
-        'parts_line2': 'Cap 220854 (ohmic 220953)  |  Electrode 220842  |  Swirl 220857',
-    },
-    'finecut': {
-        'id': 'finecut',
-        'name': 'FineCut',
-        'nozzle': '220930',
-        'shield': '220955 / 220948',
-        'cap': '220854',
-        'cap_ohmic': '220953',
-        'electrode': '220842',
-        'swirl': '220947',
-        'parts_line1': 'Nozzle 220930  |  Deflector 220955 or Shield 220948',
-        'parts_line2': 'Cap 220854 (ohmic 220953)  |  Electrode 220842  |  Swirl 220947',
-    },
-    'marking': {
-        'id': 'marking',
-        'name': 'Marking / Dimpling',
-        'nozzle': '420415',
-        'shield': '420542',
-        'cap': '220854',
-        'cap_ohmic': '220953',
-        'electrode': '220842',
-        'swirl': '220857',
-        'parts_line1': 'Nozzle 420415  |  Shield 420542',
-        'parts_line2': 'Cap 220854 (ohmic 220953)  |  Electrode 220842  |  Swirl 220857',
-    },
-}
+# Load defaults from active plasma machine profile (Powermax 45XP by default).
+if _pm is not None:
+    _DEFAULT_PROFILE = _pm.load_machine_profile()
+    WEAR_TORCH_HOURS, WEAR_PIERCE_LIMIT = _pm.wear_limits(_DEFAULT_PROFILE)
+    CONSUMABLE_SET_ORDER = _pm.consumable_set_order(_DEFAULT_PROFILE)
+    CONSUMABLE_SETS = _pm.consumable_sets(_DEFAULT_PROFILE)
+else:
+    _DEFAULT_PROFILE = None
+    WEAR_TORCH_HOURS = 3.0
+    WEAR_PIERCE_LIMIT = 0
+    CONSUMABLE_SET_ORDER = ('std_45a', 'finecut', 'marking')
+    CONSUMABLE_SETS = {
+        'std_45a': {
+            'id': 'std_45a',
+            'name': 'Standard 45A',
+            'nozzle': '220941',
+            'shield': '220817',
+            'cap': '220854',
+            'cap_ohmic': '220953',
+            'electrode': '220842',
+            'swirl': '220857',
+            'parts_line1': 'Nozzle 220941  |  Shield 220817',
+            'parts_line2': 'Cap 220854 (ohmic 220953)  |  Electrode 220842  |  Swirl 220857',
+        },
+        'finecut': {
+            'id': 'finecut',
+            'name': 'FineCut',
+            'nozzle': '220930',
+            'shield': '220955 / 220948',
+            'cap': '220854',
+            'cap_ohmic': '220953',
+            'electrode': '220842',
+            'swirl': '220947',
+            'parts_line1': 'Nozzle 220930  |  Deflector 220955 or Shield 220948',
+            'parts_line2': 'Cap 220854 (ohmic 220953)  |  Electrode 220842  |  Swirl 220947',
+        },
+        'marking': {
+            'id': 'marking',
+            'name': 'Marking / Dimpling',
+            'nozzle': '420415',
+            'shield': '420542',
+            'cap': '220854',
+            'cap_ohmic': '220953',
+            'electrode': '220842',
+            'swirl': '220857',
+            'parts_line1': 'Nozzle 420415  |  Shield 420542',
+            'parts_line2': 'Cap 220854 (ohmic 220953)  |  Electrode 220842  |  Swirl 220857',
+        },
+    }
 
 _RE_PARENS_COMMENT = re.compile(r'\([^)]*\)')
 _RE_M3_SPOT = re.compile(r'(?<![A-Z0-9])M0*3\b[^;]*\$\s*2\b', re.IGNORECASE)
 _RE_M3_CUT = re.compile(r'(?<![A-Z0-9])M0*3\b(?![^;]*\$\s*[12]\b)', re.IGNORECASE)
 _RE_M5 = re.compile(r'(?<![A-Z0-9])M0*5\b', re.IGNORECASE)
 _RE_M0 = re.compile(r'(?<![A-Z0-9])M0*0\b', re.IGNORECASE)
+_RE_M65_P2 = re.compile(r'(?<![A-Z0-9])M0*65\b[^;]*\bP0*2\b', re.IGNORECASE)
 _RE_PHASE_MARKER = re.compile(r'^;\s*ArcRunner:phase=([a-z0-9_]+)(.*)$', re.IGNORECASE)
 _RE_PAUSE_MARKER = re.compile(r'^;\s*ArcRunner:consumable-pause\b(.*)$', re.IGNORECASE)
+_RE_ORIG_MAT = re.compile(r'^;\s*ArcRunner:orig-material=(\d+)(?:\s+(.*))?$', re.IGNORECASE)
+_RE_MAT_HEADER = re.compile(r'^;\s*Material:\s*(.+)$', re.IGNORECASE)
 _RE_KV = re.compile(r'([a-z_]+)=([^\s]+)', re.IGNORECASE)
+
+
+def _active_profile():
+    if _pm is not None:
+        try:
+            return _pm.load_machine_profile()
+        except Exception:
+            pass
+    return _DEFAULT_PROFILE
+
+
+def _machine_id():
+    p = _active_profile()
+    if isinstance(p, dict) and p.get('id'):
+        return str(p['id'])
+    return 'powermax45xp'
+
+
+def _machine_short_name():
+    if _pm is not None:
+        try:
+            return _pm.machine_short_name(_active_profile())
+        except Exception:
+            pass
+    return '45XP'
+
+
+def _machine_name():
+    p = _active_profile()
+    if isinstance(p, dict) and p.get('name'):
+        return str(p['name'])
+    return 'Hypertherm Powermax 45XP'
+
+
+def _gas_label(gas):
+    if _pm is not None:
+        try:
+            return _pm.gas_display_name(gas, _active_profile())
+        except Exception:
+            pass
+    g = (gas or 'air').strip().lower()
+    return g.capitalize() if g else 'Air'
+
+
+def _air_pressure_text(amps):
+    if _pm is not None:
+        try:
+            return _pm.air_pressure_reminder(amps, _active_profile())
+        except Exception:
+            pass
+    return None
 
 
 def material_metal(material_name):
     """Classify selected material as 'aluminum', 'stainless', or 'mild_steel'."""
+    if _pm is not None:
+        return _pm.material_metal(material_name)
     u = (material_name or '').upper()
     if 'ALUMINUM' in u or 'ALUMINIUM' in u:
         return 'aluminum'
@@ -136,6 +190,8 @@ def material_metal(material_name):
 
 def required_cutting_set(material_name):
     """Derive cutting consumable set ('finecut' or 'std_45a') from material name."""
+    if _pm is not None:
+        return _pm.required_cutting_set(material_name, _active_profile())
     u = (material_name or '').upper()
     if 'FINECUT' in u or 'FINE CUT' in u:
         return 'finecut'
@@ -143,10 +199,13 @@ def required_cutting_set(material_name):
 
 
 def dimple_settings_for_material(material_name):
-    """Hypertherm 45XP Air Dimpling chart: (pierce_height_mm, spotting_time_ms, amps)."""
+    """Profile Air Dimpling chart: (pierce_height_mm, spotting_time_ms, amps)."""
+    if _pm is not None:
+        ds = _pm.dimple_settings(material_name, profile=_active_profile())
+        if ds:
+            return (ds['pierce_height_mm'], ds['spotting_time_ms'], ds['amps'])
     if material_metal(material_name) == 'aluminum':
         return (3.2, 150.0, 10)
-    # Mild steel and stainless steel: 6.4 mm (0.25 in), 50 ms (0.05 s), 10 A.
     return (6.4, 50.0, 10)
 
 
@@ -167,11 +226,18 @@ def parse_cut_amps(material_name='', widget_amps=None):
                 return v
         except Exception:
             pass
+    p = _active_profile()
+    if isinstance(p, dict):
+        try:
+            return int((p.get('amperage') or {}).get('default_cut', 45))
+        except Exception:
+            pass
     return 45
 
 
 def consumable_set_info(set_id):
-    return CONSUMABLE_SETS.get(set_id)
+    sets = _pm.consumable_sets(_active_profile()) if _pm is not None else CONSUMABLE_SETS
+    return sets.get(set_id) or CONSUMABLE_SETS.get(set_id)
 
 
 def _strip_gcode_code(line):
@@ -182,11 +248,18 @@ def _strip_gcode_code(line):
 
 
 def _make_cut_phase(material_name='', cut_amps=None, count=0, first_line=0, last_line=0):
+    p = _active_profile()
+    mode = 'Cut'
+    gas = 'air'
+    if isinstance(p, dict):
+        mode = str((p.get('modes') or {}).get('cut') or 'Cut')
+        gas = str(p.get('default_cut_gas') or 'air').lower()
     return {
         'kind': 'cut',
         'label': 'Cutting',
         'set_id': required_cutting_set(material_name),
-        'mode': 'Cut',
+        'mode': mode,
+        'gas': gas,
         'amps': parse_cut_amps(material_name, cut_amps),
         'material_name': material_name or '',
         'count': count,
@@ -197,11 +270,22 @@ def _make_cut_phase(material_name='', cut_amps=None, count=0, first_line=0, last
 
 def _make_dimple_phase(material_name='', count=0, first_line=0, last_line=0):
     h_mm, t_ms, amps = dimple_settings_for_material(material_name)
+    p = _active_profile()
+    mode = 'Gouge / Marking'
+    set_id = 'marking'
+    gas = 'air'
+    if _pm is not None:
+        ds = _pm.dimple_settings(material_name, profile=p)
+        if ds:
+            mode = ds['mode']
+            set_id = ds['set_id']
+            gas = ds['gas']
     return {
         'kind': 'dimple',
         'label': 'Dimpling ({} spot{})'.format(count, '' if count == 1 else 's') if count else 'Dimpling',
-        'set_id': 'marking',
-        'mode': 'Gouge / Marking',
+        'set_id': set_id,
+        'mode': mode,
+        'gas': gas,
         'amps': amps,
         'spot_height_mm': h_mm,
         'spot_time_ms': t_ms,
@@ -212,15 +296,53 @@ def _make_dimple_phase(material_name='', count=0, first_line=0, last_line=0):
     }
 
 
-def _make_mark_phase(material_name='', amps=None, count=0, first_line=0, last_line=0):
+def _make_mark_phase(
+    material_name='',
+    gas='air',
+    style='light',
+    amps=None,
+    speed_mm_min=None,
+    cut_height_mm=None,
+    pierce_height_mm=None,
+    arc_voltage=None,
+    count=0,
+    first_line=0,
+    last_line=0,
+):
+    g = (gas or 'air').strip().lower()
+    st = (style or 'light').strip().lower()
+    cfg = None
+    if _pm is not None:
+        cfg = _pm.marking_settings(material_name, gas=g, style=st, profile=_active_profile())
     if amps is None:
-        amps = 11 if material_metal(material_name) == 'aluminum' else 10
+        if cfg:
+            amps = cfg['amps']
+        else:
+            amps = 11 if (g == 'air' and material_metal(material_name) == 'aluminum') else 10
+    if speed_mm_min is None and cfg:
+        speed_mm_min = cfg['speed_mm_min']
+    if cut_height_mm is None and cfg:
+        cut_height_mm = cfg['cut_height_mm']
+    if pierce_height_mm is None and cfg:
+        pierce_height_mm = cfg['pierce_height_mm']
+    if arc_voltage is None and cfg:
+        arc_voltage = cfg['arc_voltage']
+
+    gas_name = _gas_label(g)
+    stroke_txt = ' ({} stroke{})'.format(count, '' if count == 1 else 's') if count else ''
     return {
         'kind': 'mark',
-        'label': 'Marking',
-        'set_id': 'marking',
-        'mode': 'Gouge / Marking',
-        'amps': int(amps),
+        'label': 'Marking — {}{}'.format(gas_name, stroke_txt),
+        'short_label': 'Marking ({})'.format(gas_name),
+        'set_id': (cfg['set_id'] if cfg else 'marking'),
+        'mode': (cfg['mode'] if cfg else 'Gouge / Marking'),
+        'gas': g,
+        'style': st,
+        'amps': int(round(float(amps))),
+        'speed_mm_min': float(speed_mm_min) if speed_mm_min is not None else None,
+        'cut_height_mm': float(cut_height_mm) if cut_height_mm is not None else None,
+        'pierce_height_mm': float(pierce_height_mm) if pierce_height_mm is not None else None,
+        'arc_voltage': float(arc_voltage) if arc_voltage is not None else None,
         'material_name': material_name or '',
         'count': count,
         'first_line': first_line,
@@ -229,24 +351,33 @@ def _make_mark_phase(material_name='', amps=None, count=0, first_line=0, last_li
 
 
 def analyze_program_phases(gcode_path, material_name='', cut_amps=None):
-    """Inspect a G-code file and return ordered phases and consumable-change pauses.
+    """Inspect a G-code file and return ordered phases and setup-change pauses.
 
-    Detects dimples from M3 $2 commands and cuts from M3 $0 (or bare M3).
-    Also recognizes optional ';ArcRunner:phase=mark [amps=11]' and
-    ';ArcRunner:consumable-pause' markers so future marking layers reuse the
-    exact same job-start recommendations and transition pause dialog.
+    Detects:
+      - dimples from M3 $2 commands
+      - each marking section separately from ';ArcRunner:phase=mark gas=... amps=...'
+      - cuts from M3 $0 (or bare M3) outside a marking section
+      - ';ArcRunner:orig-material=<num> <name>' / ';Material: <name>' header
     """
-    dimple_lines = []
-    cut_lines = []
-    mark_lines = []
-    m5_lines = []
-    pause_candidates = []  # (line_no, explicit_marker_bool, after_phase_kind)
-
+    sections = []          # list of dicts: {kind, gas, style, amps, speed, ch, ph, volts, lines, last_line}
+    cur_section = None
+    pending_mark_meta = None
+    pause_candidates = []  # (line_no, explicit_marker_bool)
     explicit_pause_next = False
-    active_marker_kind = None
-    active_marker_amps = None
-    last_phase_kind = None
-    last_torch_end_by_kind = {}
+    header_mat_num = None
+    header_mat_name = ''
+
+    def _start_section(kind, lineno, meta=None):
+        nonlocal cur_section
+        sec = {
+            'kind': kind,
+            'lines': [lineno],
+            'first_line': lineno,
+            'last_line': lineno,
+            'meta': dict(meta or {}),
+        }
+        sections.append(sec)
+        cur_section = sec
 
     if gcode_path and os.path.isfile(gcode_path):
         try:
@@ -256,17 +387,47 @@ def analyze_program_phases(gcode_path, material_name='', cut_amps=None):
                     if not s:
                         continue
                     if s.startswith(';'):
+                        mo = _RE_ORIG_MAT.match(s)
+                        if mo:
+                            try:
+                                header_mat_num = int(mo.group(1))
+                            except Exception:
+                                pass
+                            if mo.group(2):
+                                header_mat_name = mo.group(2).strip()
+                            continue
+                        if not header_mat_name:
+                            mh = _RE_MAT_HEADER.match(s)
+                            if mh:
+                                header_mat_name = mh.group(1).strip()
+                                continue
                         mp = _RE_PHASE_MARKER.match(s)
                         if mp:
-                            active_marker_kind = mp.group(1).lower()
+                            kind = mp.group(1).lower()
                             kvs = dict((k.lower(), v) for k, v in _RE_KV.findall(mp.group(2) or ''))
-                            if 'amps' in kvs:
-                                try:
-                                    active_marker_amps = int(round(float(kvs['amps'])))
-                                except Exception:
-                                    active_marker_amps = None
+                            if kind == 'mark':
+                                meta = {
+                                    'gas': kvs.get('gas', 'air').lower(),
+                                    'style': kvs.get('style', 'light').lower(),
+                                }
+                                for fld, key in (
+                                    ('amps', 'amps'),
+                                    ('speed', 'speed_mm_min'),
+                                    ('ch', 'cut_height_mm'),
+                                    ('ph', 'pierce_height_mm'),
+                                    ('volts', 'arc_voltage'),
+                                ):
+                                    if fld in kvs:
+                                        try:
+                                            meta[key] = float(kvs[fld])
+                                        except Exception:
+                                            pass
+                                pending_mark_meta = meta
+                                # Force a new section when the next M3 $0 arrives.
+                                cur_section = None
                             else:
-                                active_marker_amps = None
+                                pending_mark_meta = None
+                                cur_section = None
                             continue
                         if _RE_PAUSE_MARKER.match(s):
                             explicit_pause_next = True
@@ -278,72 +439,104 @@ def analyze_program_phases(gcode_path, material_name='', cut_amps=None):
                         continue
 
                     if _RE_M3_SPOT.search(code):
-                        dimple_lines.append(lineno)
-                        last_phase_kind = 'dimple'
-                        last_torch_end_by_kind['dimple'] = lineno
+                        pending_mark_meta = None
+                        if cur_section is not None and cur_section['kind'] == 'dimple':
+                            cur_section['lines'].append(lineno)
+                            cur_section['last_line'] = lineno
+                        else:
+                            _start_section('dimple', lineno)
                         explicit_pause_next = False
                     elif _RE_M3_CUT.search(code):
-                        if active_marker_kind == 'mark':
-                            mark_lines.append(lineno)
-                            last_phase_kind = 'mark'
-                            last_torch_end_by_kind['mark'] = lineno
+                        if pending_mark_meta is not None:
+                            if cur_section is not None and cur_section['kind'] == 'mark':
+                                cur_section['lines'].append(lineno)
+                                cur_section['last_line'] = lineno
+                            else:
+                                _start_section('mark', lineno, pending_mark_meta)
                         else:
-                            cut_lines.append(lineno)
-                            last_phase_kind = 'cut'
-                            last_torch_end_by_kind['cut'] = lineno
+                            if cur_section is not None and cur_section['kind'] == 'cut':
+                                cur_section['lines'].append(lineno)
+                                cur_section['last_line'] = lineno
+                            else:
+                                _start_section('cut', lineno)
                         explicit_pause_next = False
                     elif _RE_M5.search(code):
-                        m5_lines.append(lineno)
-                        if last_phase_kind:
-                            last_torch_end_by_kind[last_phase_kind] = lineno
+                        if cur_section is not None:
+                            cur_section['last_line'] = lineno
+                    elif _RE_M65_P2.search(code):
+                        # End of marking section (THC re-enabled before restoring cut material).
+                        pending_mark_meta = None
+                        cur_section = None
                     elif _RE_M0.search(code):
-                        pause_candidates.append((lineno, explicit_pause_next, last_phase_kind))
+                        pause_candidates.append((lineno, explicit_pause_next))
                         explicit_pause_next = False
-                        # A pause ends any preceding ;ArcRunner:phase= section unless re-declared.
-                        active_marker_kind = None
-                        active_marker_amps = None
+                        pending_mark_meta = None
+                        cur_section = None
         except Exception:
             pass
 
-    phases = []
-    if dimple_lines:
-        phases.append(_make_dimple_phase(
-            material_name=material_name,
-            count=len(dimple_lines),
-            first_line=dimple_lines[0],
-            last_line=last_torch_end_by_kind.get('dimple', dimple_lines[-1]),
-        ))
-    if mark_lines:
-        phases.append(_make_mark_phase(
-            material_name=material_name,
-            amps=active_marker_amps,
-            count=len(mark_lines),
-            first_line=mark_lines[0],
-            last_line=last_torch_end_by_kind.get('mark', mark_lines[-1]),
-        ))
-    if cut_lines:
-        phases.append(_make_cut_phase(
-            material_name=material_name,
-            cut_amps=cut_amps,
-            count=len(cut_lines),
-            first_line=cut_lines[0],
-            last_line=last_torch_end_by_kind.get('cut', cut_lines[-1]),
-        ))
+    # Prefer the passed cutting material name, falling back to file header if empty
+    # or if a temporary marking material name was passed accidentally.
+    eff_mat_name = material_name or header_mat_name
+    if eff_mat_name.lower().startswith('mark ') or eff_mat_name.lower().startswith('temporary '):
+        if header_mat_name:
+            eff_mat_name = header_mat_name
 
-    # Order phases by where they first appear in the program.
+    phases = []
+    dimple_count = 0
+    mark_count = 0
+    cut_count = 0
+    for sec in sections:
+        cnt = len(sec['lines'])
+        if sec['kind'] == 'dimple':
+            dimple_count += cnt
+            phases.append(_make_dimple_phase(
+                material_name=eff_mat_name,
+                count=cnt,
+                first_line=sec['first_line'],
+                last_line=sec['last_line'],
+            ))
+        elif sec['kind'] == 'mark':
+            mark_count += cnt
+            m = sec['meta']
+            phases.append(_make_mark_phase(
+                material_name=eff_mat_name,
+                gas=m.get('gas', 'air'),
+                style=m.get('style', 'light'),
+                amps=m.get('amps'),
+                speed_mm_min=m.get('speed_mm_min'),
+                cut_height_mm=m.get('cut_height_mm'),
+                pierce_height_mm=m.get('pierce_height_mm'),
+                arc_voltage=m.get('arc_voltage'),
+                count=cnt,
+                first_line=sec['first_line'],
+                last_line=sec['last_line'],
+            ))
+        elif sec['kind'] == 'cut':
+            cut_count += cnt
+            phases.append(_make_cut_phase(
+                material_name=eff_mat_name,
+                cut_amps=cut_amps,
+                count=cnt,
+                first_line=sec['first_line'],
+                last_line=sec['last_line'],
+            ))
+
     phases.sort(key=lambda p: p['first_line'])
 
-    # Pair M0 pauses that sit between consecutive phases requiring different setups.
+    # Pair M0 pauses between consecutive phases that differ in set, mode, gas, or amps.
     transitions = []
     for idx in range(len(phases) - 1):
         p_from = phases[idx]
         p_to = phases[idx + 1]
-        if (p_from['set_id'] == p_to['set_id']
-                and p_from['mode'] == p_to['mode']
-                and p_from['amps'] == p_to['amps']):
+        needs_tip = p_from['set_id'] != p_to['set_id']
+        needs_mode = p_from['mode'] != p_to['mode']
+        needs_gas = p_from.get('gas', 'air') != p_to.get('gas', 'air')
+        needs_amps = int(p_from['amps']) != int(p_to['amps'])
+        if not (needs_tip or needs_mode or needs_gas or needs_amps):
             continue
         chosen_pause = None
-        for p_line, is_explicit, _after in pause_candidates:
+        for p_line, is_explicit in pause_candidates:
             if p_from['last_line'] <= p_line <= p_to['first_line']:
                 if is_explicit or chosen_pause is None:
                     chosen_pause = p_line
@@ -356,22 +549,28 @@ def analyze_program_phases(gcode_path, material_name='', cut_amps=None):
                 'next_first_line': p_to['first_line'],
                 'from_phase': p_from,
                 'to_phase': p_to,
+                'needs_tip_change': needs_tip,
+                'needs_mode_change': needs_mode,
+                'needs_gas_change': needs_gas,
+                'needs_amps_change': needs_amps,
             })
 
-    initial_phase = phases[0] if phases else _make_cut_phase(material_name=material_name, cut_amps=cut_amps)
+    initial_phase = phases[0] if phases else _make_cut_phase(material_name=eff_mat_name, cut_amps=cut_amps)
     spotting = None
-    if dimple_lines:
-        h_mm, t_ms, d_amps = dimple_settings_for_material(material_name)
+    if dimple_count > 0:
+        h_mm, t_ms, d_amps = dimple_settings_for_material(eff_mat_name)
         spotting = {'height_mm': h_mm, 'time_ms': t_ms, 'amps': d_amps}
 
     return {
         'path': gcode_path or '',
-        'has_dimples': bool(dimple_lines),
-        'has_marks': bool(mark_lines),
-        'has_cuts': bool(cut_lines),
-        'dimple_count': len(dimple_lines),
-        'mark_count': len(mark_lines),
-        'cut_count': len(cut_lines),
+        'orig_material_num': header_mat_num,
+        'orig_material_name': eff_mat_name,
+        'has_dimples': dimple_count > 0,
+        'has_marks': mark_count > 0,
+        'has_cuts': cut_count > 0,
+        'dimple_count': dimple_count,
+        'mark_count': mark_count,
+        'cut_count': cut_count,
         'phases': phases,
         'transitions': transitions,
         'initial_phase': initial_phase,
@@ -451,9 +650,9 @@ QDialog#arcrunner_tip_dialog QPushButton {
     border: 2px solid #5cff8d;
     border-radius: 6px;
     font-family: "IBM Plex Sans";
-    font-size: 13pt;
+    font-size: 12.5pt;
     font-weight: 600;
-    min-width: 170px;
+    min-width: 160px;
     min-height: 54px;
     padding: 6px 14px;
     margin: 4px;
@@ -481,9 +680,9 @@ QDialog#arcrunner_tip_dialog QPushButton:disabled {
 QDialog#arcrunner_tip_dialog QPushButton#arcrunner_tip_choice {
     text-align: left;
     font-family: "IBM Plex Mono";
-    font-size: 11.5pt;
-    min-width: 740px;
-    min-height: 76px;
+    font-size: 11pt;
+    min-width: 760px;
+    min-height: 78px;
     padding: 10px 18px;
 }
 QDialog#arcrunner_tip_dialog QPushButton#arcrunner_tip_choice:checked {
@@ -535,27 +734,71 @@ def _hm(seconds):
     return '{}:{:02d}'.format(m // 60, m % 60)
 
 
-def _format_phase_setup_text(phase, next_phase=None):
-    """Build monospace setup block text for a phase (consumables, mode, amps)."""
+def _format_phase_setup_text(phase, next_phase=None, show_gas=False):
+    """Build monospace setup block text for a phase (consumables, mode, gas, amps)."""
     cs = consumable_set_info(phase['set_id']) or CONSUMABLE_SETS['std_45a']
+    short_m = _machine_short_name()
+    gas_str = _gas_label(phase.get('gas', 'air'))
     lines = [
         'Phase:        {}'.format(phase['label']),
         'Consumables:  {}'.format(cs['name']),
         '              {}'.format(cs['parts_line1']),
         '              {}'.format(cs['parts_line2']),
-        '45XP Mode:    {}'.format(phase['mode']),
-        '45XP Amps:    {} A'.format(phase['amps']),
+        '{:<14}{}'.format(short_m + ' Mode:', phase['mode']),
+        '{:<14}{} A'.format(short_m + ' Amps:', phase['amps']),
     ]
+    if show_gas or phase.get('kind') in ('mark', 'dimple') or phase.get('gas', 'air') != 'air':
+        lines.append('Gas:          {}'.format(gas_str))
+    ap_note = _air_pressure_text(phase.get('amps'))
+    if ap_note:
+        lines.append('Air Pressure: {}'.format(ap_note))
     if phase.get('kind') == 'dimple' and phase.get('spot_height_mm') is not None:
         lines.append('Spotting:     {:.1f} mm height, {:.0f} ms burst (auto-set)'.format(
             phase['spot_height_mm'], phase['spot_time_ms']))
+    elif phase.get('kind') == 'mark':
+        spd = phase.get('speed_mm_min')
+        ch = phase.get('cut_height_mm')
+        if spd is not None and ch is not None:
+            lines.append('Marking:      {:.0f} mm/min, {:.1f} mm height (auto-set)'.format(spd, ch))
     elif phase.get('material_name'):
         lines.append('Material:     {}'.format(phase['material_name']))
     if next_phase is not None:
         ncs = consumable_set_info(next_phase['set_id']) or CONSUMABLE_SETS['std_45a']
-        lines.append('After this:   Program pauses to switch to {} ({}, {} A)'.format(
-            ncs['name'], next_phase['mode'], next_phase['amps']))
+        ngas = _gas_label(next_phase.get('gas', 'air'))
+        same_setup = (
+            phase['set_id'] == next_phase['set_id']
+            and phase['mode'] == next_phase['mode']
+            and phase.get('gas', 'air') == next_phase.get('gas', 'air')
+            and int(phase['amps']) == int(next_phase['amps'])
+        )
+        if same_setup:
+            lines.append('After this:   Continues directly to {}'.format(
+                next_phase.get('short_label') or next_phase['label']))
+        elif phase['set_id'] == next_phase['set_id']:
+            lines.append('After this:   Program pauses for {} ({}, {} A)'.format(
+                next_phase.get('short_label') or next_phase['label'], ngas, next_phase['amps']))
+        else:
+            lines.append('After this:   Program pauses to switch to {} ({}, {}, {} A)'.format(
+                ncs['name'], next_phase['mode'], ngas, next_phase['amps']))
     return '\n'.join(lines)
+
+
+def _transition_title(tr):
+    to_phase = tr['to_phase']
+    short_m = _machine_short_name().upper()
+    if tr.get('needs_tip_change'):
+        lbl = to_phase.get('short_label') or to_phase['label']
+        return 'SWITCH TO {} CONSUMABLES'.format(lbl.upper())
+    needs_gas = tr.get('needs_gas_change')
+    needs_amps = tr.get('needs_amps_change')
+    gas_name = _gas_label(to_phase.get('gas', 'air')).upper()
+    if needs_gas and needs_amps:
+        return 'SWITCH GAS TO {} & ADJUST AMPS'.format(gas_name)
+    if needs_gas:
+        return 'SWITCH GAS TO {}'.format(gas_name)
+    if needs_amps:
+        return 'ADJUST {} AMPERAGE'.format(short_m)
+    return 'ADJUST {} SETTINGS'.format(short_m)
 
 
 class TipChangeController:
@@ -565,43 +808,45 @@ class TipChangeController:
         self.status = status_obj
         self.linuxcnc = linuxcnc_mod
         self.action = action_obj
-
         self._hooks_done = False
-        self._orig_run = None
-        self._orig_save = None
-
-        # CHANGE TIP tracking
         self._cc_active = False
         self._cc_prompt_pending = False
-        self._resume_held = False
         self._dialog_open = False
-        self._resume_filter = None
-
-        self._baseline = self._load_baseline()
-
-        # Consumable wear warning state
-        self._wear_tripped = False
+        self._resume_held = False
         self._wear_ui_ready = False
         self._wear_label = None
         self._wear_last_text = None
         self._wear_last_mode = None
-
-        # Spotting pierce-height save/restore state
+        self._wear_tripped = False
         self._saved_pierce_height = None
         self._saved_material_index = None
-
-        # Active multi-phase program & transition pause tracking
+        self._saved_material_num = None
+        self._last_real_material_num = None
+        self._last_real_material_name = ''
+        self._last_real_cut_amps = None
         self._active_program_info = None
         self._handled_transitions = set()
         self._transition_return_pending = None
         self._current_transition = None
         self._job_seen_running = False
         self._job_start_wait = 0
+        self._baseline = self._load_baseline()
 
-    # ------------------------------------------------------------------ utils
+        # Per-set consumable wear tracking
+        self._set_totals = {}
+        self._pin_checkpoint = {}
+        self._totals_dirty = False
+        self._last_persist_mono = time.monotonic()
+        self._init_per_set_totals()
+
+        try:
+            self._install_hooks()
+        except Exception as e:
+            self._log('init hook error: {}'.format(e))
+
     def _log(self, msg):
         try:
-            self.status.emit('update-machine-log', msg, 'TIME')
+            self.status.emit('update-machine-log', 'ArcRunner Tip: {}'.format(msg), 'TIME')
         except Exception:
             pass
 
@@ -615,11 +860,10 @@ class TipChangeController:
         return self.h.PREFS
 
     def _job_active(self):
-        """True while a program is loaded and running or paused (pins hold this job)."""
+        if getattr(self.h, 'jobRunning', False):
+            return True
         try:
-            st = self.status.stat
-            st.poll()
-            return st.interp_state != self.linuxcnc.INTERP_IDLE
+            return not self.status.is_interp_idle()
         except Exception:
             return False
 
@@ -635,11 +879,40 @@ class TipChangeController:
         except Exception:
             return True
 
-    def _selected_material_name(self):
+    def _current_material_num(self):
         try:
             txt = str(self.h.w.materials_box.currentText() or '').strip()
             if ': ' in txt:
-                return txt.split(': ', 1)[1].strip()
+                return int(txt.split(': ', 1)[0])
+        except Exception:
+            pass
+        return 0
+
+    def _select_material_num(self, mat_num):
+        if mat_num is None:
+            return False
+        try:
+            prefix = '{:05d}: '.format(int(mat_num))
+            for i in range(self.h.w.materials_box.count()):
+                if str(self.h.w.materials_box.itemText(i)).startswith(prefix):
+                    self.h.w.materials_box.setCurrentIndex(i)
+                    return True
+        except Exception:
+            pass
+        return False
+
+    def _selected_material_name(self):
+        cur_num = self._current_material_num()
+        if cur_num >= 1000000 and self._last_real_material_name:
+            return self._last_real_material_name
+        try:
+            txt = str(self.h.w.materials_box.currentText() or '').strip()
+            if ': ' in txt:
+                name = txt.split(': ', 1)[1].strip()
+                if cur_num < 1000000 and name:
+                    self._last_real_material_num = cur_num
+                    self._last_real_material_name = name
+                return name
             if txt:
                 return txt
         except Exception:
@@ -647,10 +920,16 @@ class TipChangeController:
         return str(getattr(self.h, 'materialName', '') or '').strip()
 
     def _selected_cut_amps(self):
+        cur_num = self._current_material_num()
+        if cur_num >= 1000000 and self._last_real_cut_amps is not None:
+            return self._last_real_cut_amps
         try:
-            return self.h.w.cut_amps.value()
+            val = self.h.w.cut_amps.value()
+            if cur_num < 1000000 and val is not None and float(val) > 0:
+                self._last_real_cut_amps = val
+            return val
         except Exception:
-            return None
+            return self._last_real_cut_amps
 
     def _loaded_program_path(self):
         try:
@@ -700,19 +979,151 @@ class TipChangeController:
             pass
         return ''
 
+    def _effective_tracking_set(self):
+        sid = self.installed_set()
+        if sid in CONSUMABLE_SETS:
+            return sid
+        return CONSUMABLE_SET_ORDER[0] if CONSUMABLE_SET_ORDER else 'std_45a'
+
     def set_installed_set(self, set_id, reason=''):
         if set_id not in CONSUMABLE_SETS:
             return
+        # Flush any live HAL usage to the previously active set BEFORE switching!
+        self._absorb_pin_deltas()
+        prev_id = self.installed_set()
         try:
             p = self._prefs()
             if p is not None:
                 p.putpref(PREF_INSTALLED_SET, set_id, str, PREFS_SECTION)
         except Exception:
             pass
+        if prev_id != set_id:
+            self._persist_set_totals()
+            self._wear_last_text = None
+            self._wear_last_mode = None
+            self._wear_tripped = False
         cs = CONSUMABLE_SETS[set_id]
         suffix = ' ({})'.format(reason) if reason else ''
         self._log('Installed consumables set to {} (nozzle {}){}'.format(
             cs['name'], cs['nozzle'], suffix))
+
+    # --------------------------------------------- per-set wear totals storage
+    def _set_pref_key(self, set_id, stat_name):
+        return 'Set {} {} {}'.format(_machine_id(), set_id, stat_name)
+
+    def _empty_totals(self):
+        return {key: (0 if kind == 'int' else 0.0) for key, _n, _pin, _sk, kind in CONSUMABLE_STATS}
+
+    def _init_per_set_totals(self):
+        """Load per-set totals from PREFS, migrating legacy single totals once."""
+        p = None
+        try:
+            p = self._prefs()
+        except Exception:
+            p = None
+
+        for sid in CONSUMABLE_SET_ORDER:
+            self._set_totals[sid] = self._empty_totals()
+
+        migrated = False
+        if p is not None:
+            try:
+                migrated = bool(int(p.getpref(PREF_PER_SET_MIGRATED, 0, int, PREFS_SECTION)))
+            except Exception:
+                migrated = False
+
+            for sid in CONSUMABLE_SET_ORDER:
+                for key, name, _pin, _sk, kind in CONSUMABLE_STATS:
+                    pk = self._set_pref_key(sid, name)
+                    if self._pref_has(p, pk):
+                        try:
+                            val = float(p.getpref(pk, 0.0, float, PREFS_SECTION))
+                            self._set_totals[sid][key] = max(0, int(round(val))) if kind == 'int' else max(0.0, val)
+                        except Exception:
+                            pass
+
+            if not migrated:
+                target_sid = self._effective_tracking_set()
+                has_any_per_set = any(
+                    self._set_totals[sid][k] > 0
+                    for sid in CONSUMABLE_SET_ORDER
+                    for k in self._set_totals[sid]
+                )
+                if not has_any_per_set:
+                    for key, name, _pin, sk, kind in CONSUMABLE_STATS:
+                        val = 0.0
+                        try:
+                            if getattr(self.h, 'statsSaved', None) and sk in self.h.statsSaved:
+                                val = float(self.h.statsSaved.get(sk, 0) or 0)
+                            elif p.has_option('STATISTICS', name):
+                                val = float(p.getpref(name, 0.0, float, 'STATISTICS') or 0)
+                        except Exception:
+                            val = 0.0
+                        if val > 0:
+                            self._set_totals[target_sid][key] = int(round(val)) if kind == 'int' else float(val)
+                try:
+                    p.putpref(PREF_PER_SET_MIGRATED, 1, int, PREFS_SECTION)
+                except Exception:
+                    pass
+                self._persist_set_totals()
+
+        # Initialize HAL pin checkpoint from current live pins so pre-existing
+        # job counters aren't double-counted on startup.
+        for key, _name, pin, _sk, _kind in CONSUMABLE_STATS:
+            try:
+                self._pin_checkpoint[key] = max(0.0, float(self._pin(pin, 0) or 0))
+            except Exception:
+                self._pin_checkpoint[key] = 0.0
+
+    def _persist_set_totals(self, set_id=None):
+        p = None
+        try:
+            p = self._prefs()
+        except Exception:
+            p = None
+        if p is None:
+            return
+        targets = [set_id] if (set_id and set_id in self._set_totals) else list(self._set_totals.keys())
+        for sid in targets:
+            totals = self._set_totals.get(sid) or {}
+            for key, name, _pin, _sk, kind in CONSUMABLE_STATS:
+                pk = self._set_pref_key(sid, name)
+                val = totals.get(key, 0)
+                try:
+                    if kind == 'int':
+                        p.putpref(pk, int(round(val)), int, PREFS_SECTION)
+                    else:
+                        p.putpref(pk, '{:.3f}'.format(float(val)), float, PREFS_SECTION)
+                except Exception:
+                    pass
+        self._totals_dirty = False
+        self._last_persist_mono = time.monotonic()
+
+    def _absorb_pin_deltas(self):
+        """Attribute any newly accumulated HAL pin usage to the currently installed set."""
+        active_sid = self._effective_tracking_set()
+        if active_sid not in self._set_totals:
+            self._set_totals[active_sid] = self._empty_totals()
+        totals = self._set_totals[active_sid]
+        changed = False
+        for key, _name, pin, _sk, kind in CONSUMABLE_STATS:
+            live = max(0.0, float(self._pin(pin, 0) or 0))
+            prev = float(self._pin_checkpoint.get(key, 0.0))
+            if live + 1e-6 < prev:
+                # HAL job pin reset for a new job.
+                delta = live
+            else:
+                delta = max(0.0, live - prev)
+            self._pin_checkpoint[key] = live
+            if delta > 1e-6:
+                if kind == 'int':
+                    totals[key] = int(round(totals[key] + delta))
+                else:
+                    totals[key] = float(totals[key]) + delta
+                changed = True
+        if changed:
+            self._totals_dirty = True
+        return changed
 
     # --------------------------------------------- spotting height & time setup
     def _units_per_mm(self):
@@ -727,7 +1138,7 @@ class TipChangeController:
         return 1.0
 
     def _apply_spotting_settings(self, spotting):
-        """Apply Hypertherm air-dimpling height & spotting time without altering materials_box."""
+        """Apply profile air-dimpling height & spotting time without altering materials_box."""
         if not spotting:
             return
         h = self.h
@@ -774,7 +1185,7 @@ class TipChangeController:
             target_ph, unit_lbl, prev_str, target_ms))
 
     def _restore_pierce_height(self, reason=''):
-        """Restore saved cutting pierce height if the operator did not switch materials."""
+        """Restore saved cutting pierce height if still on the original material."""
         if self._saved_pierce_height is None:
             return
         saved = self._saved_pierce_height
@@ -798,7 +1209,26 @@ class TipChangeController:
         except Exception:
             pass
 
-    # --------------------------------------------------------------- baseline
+    def _restore_original_material(self, reason=''):
+        """Restore original cutting material if a temporary marking material (>= 1000000) is active."""
+        cur_num = self._current_material_num()
+        if cur_num < 1000000:
+            return False
+        target = self._saved_material_num
+        if target is None or target >= 1000000:
+            target = self._last_real_material_num
+        if target is None or target >= 1000000:
+            if self._active_program_info and self._active_program_info.get('orig_material_num') is not None:
+                target = self._active_program_info['orig_material_num']
+        if target is None or target >= 1000000:
+            return False
+        ok = self._select_material_num(target)
+        if ok:
+            suffix = ' ({})'.format(reason) if reason else ''
+            self._log('Restored cutting material #{:05d}{}'.format(int(target), suffix))
+        return ok
+
+    # --------------------------------------------------------------- baseline (legacy compat)
     def _load_baseline(self):
         base = {}
         try:
@@ -819,30 +1249,15 @@ class TipChangeController:
         except Exception:
             pass
 
-    def _job_part(self, key, pin):
-        """Current job usage of one statistic since the last mid-job reset."""
-        live = float(self._pin(pin, 0) or 0)
-        base = float(self._baseline.get(key, 0.0)) if self._baseline else 0.0
-        if not self._baseline:
-            return live
-        if live + 1e-6 < base:
-            return live
-        return max(0.0, live - base)
-
-    def current_totals(self):
-        """Consumable totals including the current job so far."""
+    def current_totals(self, set_id=None):
+        """Consumable totals for set_id (or currently installed set), including live job usage."""
+        self._absorb_pin_deltas()
+        sid = set_id if (set_id in CONSUMABLE_SETS) else self._effective_tracking_set()
+        raw = self._set_totals.get(sid) or self._empty_totals()
         out = {}
-        in_job = self._job_active()
-        for key, name, pin, sk, kind in CONSUMABLE_STATS:
-            try:
-                saved = float(self.h.statsSaved.get(sk, 0) or 0)
-            except Exception:
-                saved = 0.0
-            if in_job:
-                saved += self._job_part(key, pin)
-            if kind == 'int':
-                saved = int(round(saved))
-            out[key] = max(0, saved) if kind == 'int' else max(0.0, saved)
+        for key, _name, _pin, _sk, kind in CONSUMABLE_STATS:
+            val = raw.get(key, 0)
+            out[key] = max(0, int(round(val))) if kind == 'int' else max(0.0, float(val))
         return out
 
     def _length_text(self, value):
@@ -850,14 +1265,18 @@ class TipChangeController:
         unit = 'm' if div == 1000 else 'in'
         return '{:.2f} {}'.format(value / div, unit)
 
-    def totals_lines(self):
-        t = self.current_totals()
+    def totals_lines(self, set_id=None):
+        t = self.current_totals(set_id=set_id)
         return [
             ('Pierce count', '{:d}'.format(int(t['pierce']))),
             ('Torch on time', _hms(t['torch'])),
             ('Cut time', _hms(t['cut'])),
             ('Cut length', self._length_text(t['length'])),
         ]
+
+    def _set_usage_summary(self, set_id):
+        t = self.current_totals(set_id=set_id)
+        return '{} | {} pierces'.format(_hms(t['torch']), int(t['pierce']))
 
     # ------------------------------------------------------- wear warning
     def _wear_limits(self):
@@ -891,30 +1310,33 @@ class TipChangeController:
         except Exception:
             return False
 
-    def wear_status(self):
-        """Consumable usage against the wear limits (uses the mid-job baseline)."""
-        t = self.current_totals()
+    def wear_status(self, set_id=None):
+        """Consumable usage against wear limits for set_id (or installed set)."""
+        t = self.current_totals(set_id=set_id)
         torch_limit, pierce_limit = self._wear_limits()
         torch_over = torch_limit > 0 and t['torch'] >= torch_limit - 1e-6
         pierce_over = pierce_limit > 0 and int(t['pierce']) >= pierce_limit
         return {
+            'set_id': set_id if (set_id in CONSUMABLE_SETS) else self._effective_tracking_set(),
             'torch': float(t['torch']), 'torch_limit': torch_limit, 'torch_over': torch_over,
             'pierce': int(t['pierce']), 'pierce_limit': pierce_limit, 'pierce_over': pierce_over,
             'over': bool(torch_over or pierce_over),
         }
 
-    def wear_warning_lines(self, st=None):
-        st = st or self.wear_status()
+    def wear_warning_lines(self, st=None, set_id=None):
+        st = st or self.wear_status(set_id=set_id)
         if not st['over']:
             return []
-        lines = ['WARNING: consumables have passed the wear limit.']
+        cs = consumable_set_info(st.get('set_id'))
+        who = cs['name'] if cs else 'Consumables'
+        lines = ['WARNING: {} passed the wear limit.'.format(who)]
         if st['torch_limit'] > 0:
             lines.append('Torch on time  {} / {}{}'.format(
                 _hms(st['torch']), _hms(st['torch_limit']), '  (over)' if st['torch_over'] else ''))
         if st['pierce_limit'] > 0:
             lines.append('Pierce count   {} / {}{}'.format(
                 st['pierce'], st['pierce_limit'], '  (over)' if st['pierce_over'] else ''))
-        lines.append('Replace the consumables and reset the totals if needed.')
+        lines.append('Install a new tip and choose NEW TIP (RESET TOTALS) when ready.')
         return lines
 
     def _wear_indicator_text(self, st):
@@ -946,14 +1368,8 @@ class TipChangeController:
             sep.setFrameShadow(QFrame.Sunken)
             sep.setStyleSheet('QFrame#arcrunner_tip_wear_sep { color: #2a4a33; }')
 
-            # Place right after duty-cycle widget if present, else permanent.
-            dc = sb.findChild(QLabel, 'arcrunner_duty_label')
-            if dc is not None:
-                sb.addPermanentWidget(sep)
-                sb.addPermanentWidget(lbl)
-            else:
-                sb.addPermanentWidget(sep)
-                sb.addPermanentWidget(lbl)
+            sb.addPermanentWidget(sep)
+            sb.addPermanentWidget(lbl)
             self._wear_label = lbl
             self._wear_ui_ready = True
             return True
@@ -973,6 +1389,10 @@ class TipChangeController:
         if text != self._wear_last_text:
             lbl.setText(text)
             self._wear_last_text = text
+        cs = consumable_set_info(st.get('set_id'))
+        if cs:
+            lbl.setToolTip('{} — Torch: {} / {} | Pierces: {}'.format(
+                cs['name'], _hms(st['torch']), _hms(st['torch_limit']), st['pierce']))
         mode = 'warn' if st['over'] else 'ok'
         if mode != self._wear_last_mode:
             if mode == 'warn':
@@ -991,62 +1411,25 @@ class TipChangeController:
             self._wear_tripped = False
 
     # ------------------------------------------------------------------ reset
-    def reset_consumables(self, reason):
-        before = self.totals_lines()
-        p = self._prefs()
-        for key, name, pin, sk, kind in CONSUMABLE_STATS:
-            try:
-                if kind == 'int':
-                    p.putpref(name, 0, int, 'STATISTICS')
-                else:
-                    p.putpref(name, 0.0, float, 'STATISTICS')
-            except Exception:
-                pass
-            try:
-                self.h.statsSaved[sk] = 0
-            except Exception:
-                pass
-        if self._job_active():
-            self._baseline = {key: float(self._pin(pin, 0) or 0)
-                              for key, name, pin, sk, kind in CONSUMABLE_STATS}
-        else:
-            self._baseline = {}
-        self._store_baseline()
-        try:
-            self.h.statistics_load()
-        except Exception:
-            pass
-        self._log('Consumable life reset ({}) - was: {}'.format(
-            reason, ', '.join('{} {}'.format(n, v) for n, v in before)))
+    def reset_consumables(self, reason, set_id=None):
+        """Reset wear totals for ONLY the given (or currently installed) consumable set."""
+        self._absorb_pin_deltas()
+        sid = set_id if (set_id in CONSUMABLE_SETS) else self._effective_tracking_set()
+        before = self.totals_lines(set_id=sid)
+        self._set_totals[sid] = self._empty_totals()
+        self._persist_set_totals(set_id=sid)
+        self._wear_last_text = None
+        self._wear_last_mode = None
+        self._wear_tripped = False
+        cs = consumable_set_info(sid)
+        who = cs['name'] if cs else sid
+        self._log('Consumable life reset for {} ({}) - was: {}'.format(
+            who, reason, ', '.join('{} {}'.format(n, v) for n, v in before)))
 
     def _correct_saved_totals(self):
-        """Subtract the mid-job baseline from the totals statistics_save() wrote."""
-        if not self._baseline:
-            return
-        p = self._prefs()
-        for key, name, pin, sk, kind in CONSUMABLE_STATS:
-            live = float(self._pin(pin, 0) or 0)
-            base = float(self._baseline.get(key, 0.0))
-            if live + 1e-6 < base:
-                continue
-            try:
-                saved = float(p.getpref(name, 0.0, float, 'STATISTICS'))
-            except Exception:
-                continue
-            new = max(0.0, saved - min(base, live))
-            try:
-                if kind == 'int':
-                    p.putpref(name, int(round(new)), int, 'STATISTICS')
-                else:
-                    p.putpref(name, '{:0.2f}'.format(new), float, 'STATISTICS')
-            except Exception:
-                pass
-        self._baseline = {}
-        self._store_baseline()
-        try:
-            self.h.statistics_load()
-        except Exception:
-            pass
+        """Flush live HAL pin deltas to per-set totals when QtPlasmaC saves statistics."""
+        self._absorb_pin_deltas()
+        self._persist_set_totals()
 
     # ---------------------------------------------------------------- dialogs
     def _new_dialog(self, title):
@@ -1107,14 +1490,19 @@ class TipChangeController:
         lay.addWidget(ok)
         return True
 
-    def _add_wear_and_stats(self, lay, dlg):
+    def _add_wear_and_stats(self, lay, dlg, set_id=None):
         from PyQt5.QtCore import Qt
         from PyQt5.QtWidgets import QLabel
 
+        sid = set_id if (set_id in CONSUMABLE_SETS) else self._effective_tracking_set()
+        cs = consumable_set_info(sid)
+        who = cs['name'] if cs else 'Current'
+
         try:
-            wear_lines = self.wear_warning_lines()
+            wear_lines = self.wear_warning_lines(set_id=sid)
         except Exception:
             wear_lines = []
+        wl = None
         if wear_lines:
             wl = QLabel('\n'.join(wear_lines), dlg)
             wl.setObjectName('arcrunner_tip_wear')
@@ -1122,16 +1510,17 @@ class TipChangeController:
             wl.setWordWrap(True)
             lay.addWidget(wl)
 
-        head = QLabel('Current consumable totals', dlg)
+        head = QLabel('{} — saved tip totals'.format(who), dlg)
         head.setAlignment(Qt.AlignCenter)
-        lines = self.totals_lines()
+        lines = self.totals_lines(set_id=sid)
         stats = QLabel('\n'.join('{:<15}{:>12}'.format(n, v) for n, v in lines), dlg)
         stats.setObjectName('arcrunner_tip_stats')
         lay.addWidget(head)
         lay.addWidget(stats)
+        return head, stats
 
     def _ask_consumable_set(self, title, prompt, recommended_id=None, current_id=None, allow_cancel=True):
-        """Modal touch picker for the 3 Hypertherm 45XP mechanized consumable sets."""
+        """Modal touch picker showing each consumable set's part numbers and saved usage."""
         from PyQt5.QtCore import Qt
         from PyQt5.QtWidgets import QLabel, QPushButton, QHBoxLayout
 
@@ -1152,8 +1541,9 @@ class TipChangeController:
             if sid == current_id:
                 tags.append('CURRENT')
             tag_str = '   [{}]'.format(' / '.join(tags)) if tags else ''
-            text = '{}{}\n{}\n{}'.format(
-                cs['name'], tag_str, cs['parts_line1'], cs['parts_line2'])
+            usage = self._set_usage_summary(sid)
+            text = '{}{}   ({})\n{}\n{}'.format(
+                cs['name'], tag_str, usage, cs['parts_line1'], cs['parts_line2'])
             b = QPushButton(text, dlg)
             b.setObjectName('arcrunner_tip_choice')
             b.setAutoDefault(False)
@@ -1191,7 +1581,7 @@ class TipChangeController:
         return result['value']
 
     def _ask_cycle_start(self, prog_info):
-        """Show CYCLE START dialog with job setup, mismatch warning, wear warning, and tip-changed prompt."""
+        """Show CYCLE START dialog with job setup, mismatch warning, per-set stats, and tip choice."""
         from PyQt5.QtCore import Qt
         from PyQt5.QtWidgets import QLabel, QPushButton, QHBoxLayout
 
@@ -1201,7 +1591,7 @@ class TipChangeController:
 
         dlg, lay = self._new_dialog('CYCLE START')
 
-        sec = QLabel('JOB SETUP (POWERMAX 45XP)', dlg)
+        sec = QLabel('JOB SETUP ({})'.format(_machine_name().upper()), dlg)
         sec.setObjectName('arcrunner_tip_section')
         sec.setAlignment(Qt.AlignCenter)
         lay.addWidget(sec)
@@ -1211,14 +1601,19 @@ class TipChangeController:
         lay.addWidget(setup_lbl)
 
         self._add_mismatch_or_match_banner(lay, dlg, phase['set_id'], installed)
-        self._add_wear_and_stats(lay, dlg)
+        self._add_wear_and_stats(lay, dlg, set_id=installed or None)
 
-        q = QLabel('Was the tip changed before this job?', dlg)
+        q = QLabel('Was the tip changed or swapped before this job?', dlg)
         q.setAlignment(Qt.AlignCenter)
         q.setWordWrap(True)
         lay.addWidget(q)
 
-        buttons = (('YES (CHANGED)', 'yes'), ('NO (KEEP TOTALS)', 'no'), ('CANCEL', 'cancel'))
+        buttons = (
+            ('NEW TIP\n(RESET TOTALS)', 'new_tip'),
+            ('SWAPPED TIP\n(KEEP TOTALS)', 'swap_tip'),
+            ('SAME TIP\n(KEEP TOTALS)', 'no'),
+            ('CANCEL', 'cancel'),
+        )
         row = QHBoxLayout()
         row.addStretch(1)
         result = {'value': None}
@@ -1236,9 +1631,9 @@ class TipChangeController:
         row.addStretch(1)
         lay.addLayout(row)
 
-        # Default focus on NO (safe, keeps totals); Escape / close = CANCEL.
-        btns[1].setDefault(True)
-        btns[1].setFocus(Qt.OtherFocusReason)
+        # Default focus on SAME TIP (safe, keeps totals); Escape / close = CANCEL.
+        btns[2].setDefault(True)
+        btns[2].setFocus(Qt.OtherFocusReason)
         self._dialog_open = True
         try:
             dlg.exec_()
@@ -1288,20 +1683,23 @@ class TipChangeController:
             self._dialog_open = False
         return result['value']
 
-    def _ask_after_tip_change(self, recommended_id=None):
-        """Single touch dialog after CHANGE TIP: select installed set + reset/keep totals."""
+    def _ask_after_tip_change(self, recommended_id=None, title='TIP CHANGE', prompt=None):
+        """Single touch dialog: select installed set (showing saved usage) + SAME TIP vs NEW TIP."""
         from PyQt5.QtCore import Qt
         from PyQt5.QtWidgets import QButtonGroup, QLabel, QPushButton, QHBoxLayout
 
-        dlg, lay = self._new_dialog('TIP CHANGE')
+        dlg, lay = self._new_dialog(title)
 
-        q = QLabel('The torch is back from the tip change.\nSelect the installed consumable set and choose whether to reset totals:', dlg)
+        q_txt = prompt or (
+            'The torch is back from the tip change.\n'
+            'Select the installed consumable set, then choose SAME TIP or NEW TIP:'
+        )
+        q = QLabel(q_txt, dlg)
         q.setAlignment(Qt.AlignCenter)
         q.setWordWrap(True)
         lay.addWidget(q)
 
         current_id = self.installed_set()
-        # Nothing is preselected, so the operator has to say which set went in.
         selected = {'set_id': None}
         group = QButtonGroup(dlg)
         group.setExclusive(True)
@@ -1314,16 +1712,15 @@ class TipChangeController:
             if sid == current_id:
                 tags.append('PREVIOUS')
             tag_str = '   [{}]'.format(' / '.join(tags)) if tags else ''
-            text = '{}{}\n{}\n{}'.format(
-                cs['name'], tag_str, cs['parts_line1'], cs['parts_line2'])
+            usage = self._set_usage_summary(sid)
+            text = '{}{}   ({})\n{}\n{}'.format(
+                cs['name'], tag_str, usage, cs['parts_line1'], cs['parts_line2'])
             b = QPushButton(text, dlg)
             b.setObjectName('arcrunner_tip_choice')
             b.setCheckable(True)
             b.setAutoDefault(False)
             b.setFocusPolicy(Qt.NoFocus)
             b.setDefault(False)
-            if sid == selected['set_id']:
-                b.setChecked(True)
             group.addButton(b)
             def _toggled(checked, v=sid):
                 if checked:
@@ -1332,7 +1729,7 @@ class TipChangeController:
             b.toggled.connect(_toggled)
             lay.addWidget(b)
 
-        self._add_wear_and_stats(lay, dlg)
+        head_lbl, stats_lbl = self._add_wear_and_stats(lay, dlg, set_id=current_id or None)
 
         hint = QLabel('Tap the installed consumable set above to continue.', dlg)
         hint.setObjectName('arcrunner_tip_note')
@@ -1341,63 +1738,79 @@ class TipChangeController:
 
         row = QHBoxLayout()
         row.addStretch(1)
-        result = {'action': 'keep'}
-        b_reset = QPushButton('RESET TOTALS', dlg)
-        b_keep = QPushButton('KEEP TOTALS', dlg)
-        b_reset.setAutoDefault(False)
-        b_keep.setAutoDefault(False)
-        def _reset(_checked=False):
-            result['action'] = 'reset'
-            dlg.accept()
+        result = {'action': 'cancel'}
+        b_keep = QPushButton('SAME TIP\n(KEEP TOTALS)', dlg)
+        b_reset = QPushButton('NEW TIP\n(RESET TOTALS)', dlg)
+        b_cancel = QPushButton('CANCEL', dlg)
+        for btn in (b_keep, b_reset, b_cancel):
+            btn.setAutoDefault(False)
+            btn.setDefault(False)
         def _keep(_checked=False):
             result['action'] = 'keep'
             dlg.accept()
-        b_reset.clicked.connect(_reset)
+        def _reset(_checked=False):
+            result['action'] = 'reset'
+            dlg.accept()
+        def _cancel(_checked=False):
+            result['action'] = 'cancel'
+            dlg.reject()
         b_keep.clicked.connect(_keep)
-        row.addWidget(b_reset)
+        b_reset.clicked.connect(_reset)
+        b_cancel.clicked.connect(_cancel)
         row.addWidget(b_keep)
+        row.addWidget(b_reset)
+        row.addWidget(b_cancel)
         row.addStretch(1)
         lay.addLayout(row)
 
         def _sync_action_buttons():
-            has_set = selected['set_id'] in CONSUMABLE_SETS
+            sid = selected['set_id']
+            has_set = sid in CONSUMABLE_SETS
             b_reset.setEnabled(has_set)
             b_keep.setEnabled(has_set)
             hint.setVisible(not has_set)
+            if has_set:
+                cs = CONSUMABLE_SETS[sid]
+                head_lbl.setText('{} — saved tip totals'.format(cs['name']))
+                lines = self.totals_lines(set_id=sid)
+                stats_lbl.setText('\n'.join('{:<15}{:>12}'.format(n, v) for n, v in lines))
 
         _sync_action_buttons()
         b_keep.setDefault(True)
-        if selected['set_id'] in CONSUMABLE_SETS:
-            b_keep.setFocus(Qt.OtherFocusReason)
 
         self._dialog_open = True
         try:
             dlg.exec_()
         finally:
             self._dialog_open = False
+        if result['action'] == 'cancel':
+            return None, 'cancel'
         return selected['set_id'], result['action']
 
     def _ask_transition_dialog(self, tr):
-        """Pause dialog between phases (e.g. dimpling -> cutting). Zero automatic motion."""
-        from PyQt5.QtCore import Qt
+        """Pause dialog between phases (consumables, gas, and/or amps). Zero automatic motion."""
+        from PyQt5.QtCore import Qt, QTimer
         from PyQt5.QtWidgets import QLabel, QPushButton, QHBoxLayout
 
         from_phase = tr['from_phase']
         to_phase = tr['to_phase']
-        to_title = 'SWITCH TO {} CONSUMABLES'.format(to_phase['label'].upper())
+        needs_tip = bool(tr.get('needs_tip_change', True))
+        needs_gas = bool(tr.get('needs_gas_change', False))
+        to_title = _transition_title(tr)
         dlg, lay = self._new_dialog(to_title)
 
+        from_short = from_phase.get('short_label') or from_phase['label'].split(' (', 1)[0]
+        to_short = to_phase.get('short_label') or to_phase['label']
         intro = QLabel(
             '{} complete. Machine is paused — no automatic motion.\n'
-            'Before {}, set up the Powermax 45XP:'.format(
-                from_phase['label'].split(' (', 1)[0],
-                to_phase['label'].lower()),
+            'Before {}, set up the {}:'.format(
+                from_short, to_short.lower(), _machine_name()),
             dlg)
         intro.setAlignment(Qt.AlignCenter)
         intro.setWordWrap(True)
         lay.addWidget(intro)
 
-        setup_lbl = QLabel(_format_phase_setup_text(to_phase), dlg)
+        setup_lbl = QLabel(_format_phase_setup_text(to_phase, show_gas=needs_gas or to_phase.get('kind') == 'mark'), dlg)
         setup_lbl.setObjectName('arcrunner_tip_setup')
         lay.addWidget(setup_lbl)
 
@@ -1405,47 +1818,56 @@ class TipChangeController:
         self._add_mismatch_or_match_banner(lay, dlg, to_phase['set_id'], installed)
 
         loc = self._cc_location_text()
-        note = QLabel(
-            'Amber buttons move the machine. CHANGE TIP moves the torch to {}.\n'
-            'CONTINUE resumes the program.'.format(loc),
-            dlg)
+        if needs_tip:
+            note_txt = (
+                'Amber buttons move the machine. CHANGE TIP moves the torch to {}.\n'
+                'CONTINUE resumes the program.'.format(loc)
+            )
+        else:
+            note_txt = (
+                'No consumable swap needed for this step.\n'
+                'Amber button moves the machine: CONTINUE resumes the program.'
+            )
+        note = QLabel(note_txt, dlg)
         note.setObjectName('arcrunner_tip_note')
         note.setAlignment(Qt.AlignCenter)
         note.setWordWrap(True)
         lay.addWidget(note)
 
         result = {'value': 'stay_paused'}
+        b_cc = None
 
-        # Row 1: Tip-change actions
-        row1 = QHBoxLayout()
-        row1.addStretch(1)
-        b_cc = QPushButton('CHANGE TIP\n(MOVES TORCH TO {})'.format(loc), dlg)
-        b_cc.setObjectName('arcrunner_tip_motion')
-        b_cc.setAutoDefault(False)
-        b_cc.setDefault(False)
-        b_cc.setEnabled(self._can_change_consumables())
-        def _cc(_checked=False):
-            result['value'] = 'change_tip'
-            dlg.accept()
-        b_cc.clicked.connect(_cc)
-        row1.addWidget(b_cc)
+        # Row 1: Tip-change actions (ONLY when consumable set changes)
+        if needs_tip:
+            row1 = QHBoxLayout()
+            row1.addStretch(1)
+            b_cc = QPushButton('CHANGE TIP\n(MOVES TORCH TO {})'.format(loc), dlg)
+            b_cc.setObjectName('arcrunner_tip_motion')
+            b_cc.setAutoDefault(False)
+            b_cc.setDefault(False)
+            b_cc.setEnabled(self._can_change_consumables())
+            def _cc(_checked=False):
+                result['value'] = 'change_tip'
+                dlg.accept()
+            b_cc.clicked.connect(_cc)
+            row1.addWidget(b_cc)
 
-        b_rec = QPushButton('TIP ALREADY\nCHANGED', dlg)
-        b_rec.setMinimumHeight(60)
-        b_rec.setAutoDefault(False)
-        b_rec.setDefault(False)
-        def _rec(_checked=False):
-            result['value'] = 'already_changed'
-            dlg.accept()
-        b_rec.clicked.connect(_rec)
-        row1.addWidget(b_rec)
-        row1.addStretch(1)
-        lay.addLayout(row1)
+            b_rec = QPushButton('TIP ALREADY\nCHANGED', dlg)
+            b_rec.setMinimumHeight(60)
+            b_rec.setAutoDefault(False)
+            b_rec.setDefault(False)
+            def _rec(_checked=False):
+                result['value'] = 'already_changed'
+                dlg.accept()
+            b_rec.clicked.connect(_rec)
+            row1.addWidget(b_rec)
+            row1.addStretch(1)
+            lay.addLayout(row1)
 
         # Row 2: Continue / Stay Paused
         row2 = QHBoxLayout()
         row2.addStretch(1)
-        b_cont = QPushButton('CONTINUE TO {}\n(RESUMES PROGRAM)'.format(to_phase['label'].upper()), dlg)
+        b_cont = QPushButton('CONTINUE TO {}\n(MOVES MACHINE / RESUMES)'.format(to_short.upper()), dlg)
         b_cont.setObjectName('arcrunner_tip_motion')
         b_cont.setAutoDefault(False)
         b_cont.setDefault(False)
@@ -1470,17 +1892,18 @@ class TipChangeController:
         b_stay.setDefault(True)
         b_stay.setFocus(Qt.OtherFocusReason)
 
-        # plasmac may report its paused state a moment after the M0 pause.
-        from PyQt5.QtCore import QTimer
-        timer = QTimer(dlg)
-        timer.timeout.connect(lambda: b_cc.setEnabled(self._can_change_consumables()))
-        timer.start(200)
+        timer = None
+        if b_cc is not None:
+            timer = QTimer(dlg)
+            timer.timeout.connect(lambda: b_cc.setEnabled(self._can_change_consumables()))
+            timer.start(200)
 
         self._dialog_open = True
         try:
             dlg.exec_()
         finally:
-            timer.stop()
+            if timer is not None:
+                timer.stop()
             self._dialog_open = False
         return result['value']
 
@@ -1488,8 +1911,11 @@ class TipChangeController:
         """Drive the phase-transition pause loop until operator moves torch, resumes, or stays paused."""
         to_phase = tr['to_phase']
         self._current_transition = tr
+        # Flush usage from the completed phase to its consumable set right away.
+        self._absorb_pin_deltas()
+        self._persist_set_totals()
         if to_phase.get('kind') != 'dimple':
-            # Restore now so any later resume cuts at the material's pierce height.
+            # Restore dimple pierce height before marking or cutting begins.
             self._restore_pierce_height('dimpling finished')
         while True:
             choice = self._ask_transition_dialog(tr)
@@ -1503,21 +1929,21 @@ class TipChangeController:
                         self._transition_return_pending = None
                         self._log('CHANGE TIP error: {}'.format(e))
                     return
-                # Could not start consumable change; keep dialog open.
                 continue
             if choice == 'already_changed':
-                picked = self._ask_consumable_set(
-                    'INSTALLED CONSUMABLES',
-                    'Which consumable set is now installed in the torch?',
+                picked, action = self._ask_after_tip_change(
                     recommended_id=to_phase['set_id'],
-                    current_id=self.installed_set(),
-                    allow_cancel=True)
+                    title='INSTALLED CONSUMABLES',
+                    prompt='Select the consumable set now in the torch, then choose SAME TIP or NEW TIP:',
+                )
                 if picked in CONSUMABLE_SETS:
                     self.set_installed_set(picked, 'phase transition')
+                    if action == 'reset':
+                        self.reset_consumables('phase transition', set_id=picked)
                 continue
             if choice == 'continue':
                 if tr['from_phase'].get('kind') == 'dimple':
-                    self._restore_pierce_height('dimpling -> cutting')
+                    self._restore_pierce_height('dimpling -> ' + to_phase.get('kind', 'next'))
                 self._log('Continuing program to {}'.format(to_phase['label']))
                 if self._paused():
                     try:
@@ -1532,64 +1958,79 @@ class TipChangeController:
 
     # -------------------------------------------------------- job start prompt
     def _run_wrapper(self, *a, **k):
-        # The run button's clicked signal may pass a checked-state argument.
         a = ()
         k = {}
         h = self.h
         try:
-            rfl_load = bool(getattr(h, 'startLine', 0) and getattr(h, 'rflSelected', False))
-            rfl_restart = bool(getattr(h, 'rflActive', False)) or \
-                'rfl.ngc' in str(getattr(h, 'lastLoadedProgram', '') or '')
-            dry = not h.w.torch_enable.isChecked()
             idle = self._idle()
         except Exception:
-            rfl_load = rfl_restart = dry = False
-            idle = True
-        if self._dialog_open:
-            return None
+            idle = False
+        try:
+            torch_on = bool(h.w.torch_enable.isChecked())
+        except Exception:
+            torch_on = True
+        rfl = bool(getattr(h, 'rflActive', False))
 
-        prog_info = self._current_program_info() if idle else None
+        # Ensure we are on a real cutting material before starting a job.
+        if idle and self._current_material_num() >= 1000000:
+            self._restore_original_material('pre-cycle-start')
 
-        if idle and not rfl_load and not rfl_restart and not dry:
+        prog_info = None
+        if idle and torch_on and not rfl and not self._dialog_open:
+            prog_info = self._current_program_info()
             initial = prog_info['initial_phase']
-            # If installed consumable set is unknown, ask before showing CYCLE START.
+
             if not self.installed_set():
                 picked = self._ask_consumable_set(
-                    'INSTALLED CONSUMABLES',
-                    'Which consumable set is currently installed in the torch?',
+                    'WHICH TIP IS INSTALLED?',
+                    'No consumable set is recorded yet.\nSelect the set currently installed in the torch:',
                     recommended_id=initial['set_id'],
+                    current_id='',
                     allow_cancel=True)
                 if picked not in CONSUMABLE_SETS:
-                    self._log('Cycle start cancelled (installed consumable set not selected)')
+                    self._log('Cycle start cancelled before selecting installed consumables')
                     return None
-                self.set_installed_set(picked, 'CYCLE START')
+                self.set_installed_set(picked, 'initial selection')
 
             while True:
                 choice = self._ask_cycle_start(prog_info)
                 if choice == 'cancel':
                     self._log('Cycle start cancelled at the tip-change prompt')
                     return None
-                if choice == 'yes':
+                if choice in ('new_tip', 'yes'):
                     picked = self._ask_consumable_set(
-                        'WHICH TIP WAS INSTALLED?',
-                        'Select the consumable set you installed:',
+                        'WHICH NEW TIP WAS INSTALLED?',
+                        'Select the consumable set you replaced with a NEW tip (resets ONLY that set):',
                         recommended_id=initial['set_id'],
                         current_id=self.installed_set(),
                         allow_cancel=True)
                     if picked not in CONSUMABLE_SETS:
-                        # Cancelled the picker -> return to CYCLE START dialog.
                         continue
-                    self.set_installed_set(picked, 'CYCLE START')
-                    self.reset_consumables('CYCLE START')
+                    self.set_installed_set(picked, 'CYCLE START new tip')
+                    self.reset_consumables('CYCLE START new tip', set_id=picked)
                     if picked != initial['set_id']:
                         if self._ask_mismatch_confirm(initial['set_id'], picked) != 'start':
                             self._log('Cycle start cancelled at wrong-tip warning')
                             return None
                     break
-                # choice == 'no': warning (if any) was already shown and acknowledged.
+                if choice == 'swap_tip':
+                    picked = self._ask_consumable_set(
+                        'WHICH TIP WAS SWAPPED IN?',
+                        'Select the existing consumable set now installed (keeps that set\'s saved totals):',
+                        recommended_id=initial['set_id'],
+                        current_id=self.installed_set(),
+                        allow_cancel=True)
+                    if picked not in CONSUMABLE_SETS:
+                        continue
+                    self.set_installed_set(picked, 'CYCLE START swap tip')
+                    if picked != initial['set_id']:
+                        if self._ask_mismatch_confirm(initial['set_id'], picked) != 'start':
+                            self._log('Cycle start cancelled at wrong-tip warning')
+                            return None
+                    break
+                # choice == 'no': SAME TIP (KEEP TOTALS)
                 break
 
-        # Prepare spotting settings & phase-transition tracking for this job run.
         if idle and prog_info is not None:
             self._active_program_info = prog_info
             self._handled_transitions = set()
@@ -1597,6 +2038,11 @@ class TipChangeController:
             self._current_transition = None
             self._job_seen_running = False
             self._job_start_wait = 0
+            cur_num = self._current_material_num()
+            if cur_num < 1000000:
+                self._saved_material_num = cur_num
+            elif prog_info.get('orig_material_num') is not None:
+                self._saved_material_num = prog_info['orig_material_num']
             if prog_info.get('has_dimples') and prog_info.get('spotting'):
                 self._apply_spotting_settings(prog_info['spotting'])
 
@@ -1607,65 +2053,55 @@ class TipChangeController:
         try:
             self._correct_saved_totals()
         except Exception as e:
-            self._log('Tip-change statistics correction error: {}'.format(e))
+            self._log('statistics save hook error: {}'.format(e))
         return r
 
-    # ------------------------------------------------------------ hook install
     def _install_hooks(self):
         if self._hooks_done:
             return
         h = self.h
-        self._orig_run = h.run_clicked
-        self._orig_save = h.statistics_save
-        h.run_clicked = self._run_wrapper
-        h.statistics_save = self._save_wrapper
+        self._orig_run = h.cycle_start_pressed
+        h.cycle_start_pressed = self._run_wrapper
         try:
-            h.w.run.clicked.disconnect()
-        except Exception:
-            pass
-        h.w.run.clicked.connect(h.run_clicked)
+            h.w.cycle_start.pressed.disconnect()
+            h.w.cycle_start.pressed.connect(self._run_wrapper)
+        except Exception as e:
+            self._log('cycle_start signal hook warning: {}'.format(e))
+        self._orig_save = h.statistics_save
+        h.statistics_save = self._save_wrapper
         self._install_resume_filter()
         self._hooks_done = True
 
     def _install_resume_filter(self):
-        from PyQt5.QtCore import QObject, QEvent, Qt
-
-        ctl = self
-
+        from PyQt5.QtCore import QEvent, QObject
+        ctrl = self
         class _ResumeFilter(QObject):
             def eventFilter(self, obj, ev):
-                try:
-                    et = ev.type()
-                    press = et == QEvent.MouseButtonPress or et == QEvent.TouchBegin
-                    if et == QEvent.KeyPress and ev.key() in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
-                        press = True
-                    if press and ctl._cc_active and ctl._paused() and not ctl._dialog_open:
-                        ctl._hold_resume_from_button()
-                        return True
-                except Exception:
-                    pass
+                if ev.type() == QEvent.MouseButtonPress and ctrl._cc_prompt_pending:
+                    ctrl._hold_resume_from_button()
+                    return True
                 return False
-
         self._resume_filter = _ResumeFilter(self.h.w)
-        self.h.w.pause.installEventFilter(self._resume_filter)
+        try:
+            self.h.w.cycle_start.installEventFilter(self._resume_filter)
+        except Exception:
+            pass
+        try:
+            self.h.w.pause_resume.installEventFilter(self._resume_filter)
+        except Exception:
+            pass
 
     def _changing(self):
         return bool(self._pin('plasmac.consumable-changing', False))
 
     def _hold_resume_from_button(self):
-        try:
-            self.hal.set_p('plasmac.consumable-change', '0')
-        except Exception:
-            pass
         self._resume_held = True
         self._log('Cycle resume held until the tip-change prompt is answered')
 
     def _ext_resume_check(self):
-        if self._cc_active and self._changing() and not self._paused() and not self._idle():
-            try:
-                self.action.PAUSE()
-            except Exception:
-                pass
+        if not self._cc_prompt_pending:
+            return
+        if self._pin('plasmac.consumable-change', 0):
             try:
                 self.hal.set_p('plasmac.consumable-change', '0')
             except Exception:
@@ -1673,8 +2109,27 @@ class TipChangeController:
             self._resume_held = True
             self._log('Cycle resume held until the tip-change prompt is answered')
 
+    def _check_dimple_to_mark_restore(self):
+        """Restore dimple pierce height when dimpling transitions to marking without an M0 pause."""
+        if self._saved_pierce_height is None:
+            return
+        info = self._active_program_info
+        if not info or not info.get('has_dimples') or not info.get('has_marks'):
+            return
+        dimple_phase = next((p for p in info['phases'] if p['kind'] == 'dimple'), None)
+        if not dimple_phase:
+            return
+        try:
+            st = self.status.stat
+            st.poll()
+            cur = int(getattr(st, 'current_line', 0) or 0)
+        except Exception:
+            return
+        if cur > dimple_phase['last_line']:
+            self._restore_pierce_height('dimpling -> marking')
+
     def _check_transition_pause(self):
-        """Detect when the program pauses at an M0 consumable-change transition."""
+        """Detect when the program pauses at an M0 phase transition."""
         info = self._active_program_info
         if not info or not info.get('transitions'):
             return
@@ -1709,6 +2164,17 @@ class TipChangeController:
             except Exception:
                 return
 
+        # Track last real (< 1000000) cutting material when not on a temp marking material.
+        cur_mat = self._current_material_num()
+        if cur_mat < 1000000:
+            self._selected_material_name()
+            self._selected_cut_amps()
+
+        # Continuously attribute HAL pin deltas to the currently installed set.
+        self._absorb_pin_deltas()
+        if self._totals_dirty and (time.monotonic() - self._last_persist_mono) >= 10.0:
+            self._persist_set_totals()
+
         changing = self._changing()
         if changing and not self._cc_active:
             self._cc_active = True
@@ -1737,30 +2203,30 @@ class TipChangeController:
         if self._current_transition is not None and not self._paused() and not self._changing():
             self._current_transition = None
 
-        # Check for phase-transition M0 pause (e.g. dimpling -> cutting).
+        # Restore dimple pierce height before marking begins (even when no M0 sits between them).
+        self._check_dimple_to_mark_restore()
+
+        # Check for phase-transition M0 pause.
         self._check_transition_pause()
 
-        # When back to idle, restore any dimple-overridden pierce height & clear job state.
-        # Allow a short grace period while a just-started program is still starting.
+        # When back to idle, restore any temp material and dimple pierce height & flush totals.
         starting = False
         if self._active_program_info is not None and not self._job_seen_running and self._idle():
             self._job_start_wait += 1
             starting = self._job_start_wait <= 20
         if self._idle() and not self._dialog_open and not starting:
             self._current_transition = None
+            if self._current_material_num() >= 1000000:
+                self._restore_original_material('job idle')
             if self._saved_pierce_height is not None:
                 self._restore_pierce_height('job idle')
             if self._active_program_info is not None:
                 self._active_program_info = None
                 self._handled_transitions = set()
                 self._transition_return_pending = None
-
-        # Baseline left over after a job that did not save statistics (dry run).
-        if self._baseline and self._idle() and not getattr(self.h, 'jobRunning', False):
-            if all(float(self._pin(pin, 0) or 0) + 1e-6 < self._baseline.get(key, 0.0)
-                   for key, name, pin, sk, kind in CONSUMABLE_STATS):
-                self._baseline = {}
-                self._store_baseline()
+                self._saved_material_num = None
+            if self._totals_dirty:
+                self._persist_set_totals()
 
         try:
             self._update_wear()
@@ -1777,21 +2243,16 @@ class TipChangeController:
         picked_set, choice = self._ask_after_tip_change(recommended_id=rec_id)
         if picked_set in CONSUMABLE_SETS:
             self.set_installed_set(picked_set, 'CHANGE TIP')
-        if choice == 'reset':
-            self.reset_consumables('CHANGE TIP')
-        else:
-            self._log('Consumable life totals kept after tip change')
-
-        # If this tip change was launched from a phase-transition pause, return to
-        # the transition dialog instead of auto-resuming so the operator verifies
-        # 45XP mode/amperage and explicitly chooses CONTINUE.
+            if choice == 'reset':
+                self.reset_consumables('CHANGE TIP', set_id=picked_set)
+            else:
+                self._log('Consumable totals kept for {} after CHANGE TIP'.format(
+                    CONSUMABLE_SETS[picked_set]['name']))
         if pending_tr is not None and self._paused():
             self._show_transition_dialog(pending_tr)
             return
-
         if resume_after and self._paused():
             try:
                 self.action.PAUSE()
-                self._log('Cycle resumed after the tip-change prompt')
             except Exception:
                 pass

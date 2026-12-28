@@ -23,6 +23,11 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
 
 try:
+    import plasma_machine as _pm
+except Exception:
+    _pm = None
+
+try:
     from shapely.geometry import Polygon as _ShapelyPolygon
     from shapely.geometry import MultiPolygon as _ShapelyMultiPolygon
     HAS_SHAPELY = True
@@ -40,6 +45,8 @@ LIGHTBURN_HEADER_LINES = 20
 # To support a future MARK layer, add "MARK": "mark" here and handle that role.
 LAYER_ROLES: Dict[str, str] = {
     "DIMPLE": "dimple",
+    "MARKAIR": "mark_air",
+    "MARKARGON": "mark_argon",
 }
 LAYER_COMMENT_RE = re.compile(r"^\s*(?:;|\()\s*layer\b[ \t:]*(.*?)\s*\)?\s*$", re.IGNORECASE)
 
@@ -55,6 +62,37 @@ def layer_role(name: str) -> str:
 
 def is_dimple(c: "Contour") -> bool:
     return getattr(c, "role", "cut") == "dimple"
+
+
+def is_mark(c: "Contour") -> bool:
+    return getattr(c, "role", "cut") in ("mark_air", "mark_argon")
+
+
+def mark_gas(c: "Contour") -> Optional[str]:
+    r = getattr(c, "role", "cut")
+    if r == "mark_air":
+        return "air"
+    if r == "mark_argon":
+        return "argon"
+    return None
+
+
+def is_non_cut(c: "Contour") -> bool:
+    return is_dimple(c) or is_mark(c)
+
+
+def marking_settings_for_material(
+    material_name: str,
+    gas: str = "air",
+    style: str = "light",
+    profile: Optional[dict] = None,
+) -> Optional[dict]:
+    if _pm is None:
+        return None
+    try:
+        return _pm.marking_settings(material_name, gas=gas, style=style, profile=profile)
+    except Exception:
+        return None
 
 
 def dimple_center(c: "Contour") -> Point:
@@ -118,6 +156,7 @@ class FilterResult:
     plans: List[CutPlan]
     warnings: List[str]
     gcode: str
+    marking_style: str = "light"
     engine: str = "shapely" if HAS_SHAPELY else "pure-python"
 
 
@@ -475,7 +514,7 @@ def shape_numbers(contours: List[Contour]) -> Dict[int, int]:
     nums: Dict[int, int] = {}
     k = 0
     for c in sorted(contours, key=lambda c: c.orig_index):
-        if c.is_closed and not is_dimple(c):
+        if c.is_closed and not is_non_cut(c):
             k += 1
             nums[c.id] = k
     return nums
@@ -497,8 +536,18 @@ def analyze_contours(contours: List[Contour],
         c.enclosing_ids = []
         c.default_type = "dimple"
         c.cut_type = "dimple"
-    if dimples:
-        contours = [c for c in contours if not is_dimple(c)]
+    marks = [c for c in contours if is_mark(c)]
+    for c in marks:
+        # Marks trace the exact drawn path and never take part in nesting,
+        # overlap or inside/outside decisions; flip overrides are ignored.
+        c.depth = 0
+        c.has_overlap = False
+        c.too_small = False
+        c.enclosing_ids = []
+        c.default_type = c.role
+        c.cut_type = c.role
+    if dimples or marks:
+        contours = [c for c in contours if not is_non_cut(c)]
     closed = [c for c in contours if c.is_closed]
 
     # Reset derived fields
@@ -1421,29 +1470,90 @@ def _emit_lead_gcode(lines: List[str], lead: LeadMove, with_feed: bool) -> None:
                 first = False
 
 
+def _dimple_phase_key(material_name: str, machine_profile: Optional[dict] = None) -> Tuple[str, str, str, int]:
+    if _pm is not None:
+        try:
+            ds = _pm.dimple_settings(material_name, profile=machine_profile)
+            if ds:
+                return (ds["set_id"], ds["mode"], ds["gas"], int(ds["amps"]))
+        except Exception:
+            pass
+    return ("marking", "Gouge / Marking", "air", 10)
+
+
+def _fmt_mat_val(v: float) -> str:
+    s = f"{float(v):.3f}".rstrip("0").rstrip(".")
+    return s if s else "0"
+
+
 def generate_gcode(plans: List[CutPlan], kerf_width: float,
                    lead_in_len: float, lead_in_style: str,
                    lead_out_len: float, lead_out_style: str,
                    material_name: str = "",
-                   dimples: Optional[List[Contour]] = None) -> str:
+                   dimples: Optional[List[Contour]] = None,
+                   marks_air: Optional[List[Contour]] = None,
+                   marks_argon: Optional[List[Contour]] = None,
+                   marking_style: str = "light",
+                   material_num: Optional[int] = None,
+                   machine_profile: Optional[dict] = None) -> str:
     dimples = dimples or []
+    marks_air = marks_air or []
+    marks_argon = marks_argon or []
+    style_norm = "heavy" if str(marking_style or "light").strip().lower() == "heavy" else "light"
+
+    # Resolve marking groups in fixed order: MARKAIR then MARKARGON.
+    active_mark_groups: List[Tuple[str, List[Contour], dict]] = []
+    skipped_mark_gases: List[str] = []
+    for gas, grp in (("air", marks_air), ("argon", marks_argon)):
+        if not grp:
+            continue
+        cfg = marking_settings_for_material(
+            material_name, gas=gas, style=style_norm, profile=machine_profile
+        )
+        if cfg is None:
+            skipped_mark_gases.append(gas)
+        else:
+            active_mark_groups.append((gas, grp, cfg))
+
+    orig_mat_num = 0
+    if material_num is not None:
+        try:
+            mn = int(material_num)
+            if 0 <= mn < 1000000:
+                orig_mat_num = mn
+        except Exception:
+            pass
+
     lines: List[str] = [
         ";ArcRunner kerf and speed filter",
         f";Kerf: {kerf_width:.2f} mm | Lead-in: {lead_in_len:.1f} mm ({lead_in_style}) | Lead-out: {lead_out_len:.1f} mm ({lead_out_style})",
     ]
     if material_name:
         lines.append(f";Material: {material_name}")
+    if active_mark_groups:
+        lines.append(f";ArcRunner:orig-material={orig_mat_num} {material_name}".rstrip())
+    for sg in skipped_mark_gases:
+        lines.append(f";ArcRunner:skipped mark_{sg} (not supported by active plasma profile)")
     lines.extend([
         "G21 G90 G64 P0.05",
         "G17 G40 G54",
         "M5 $0",
-        "",
     ])
+    if active_mark_groups:
+        # Select the operator's cutting material first so QtPlasmaC's
+        # qtplasmac_gcode.py records it as firstMaterial (keeping the UI on the
+        # cutting material at load time instead of jumping to a temp material).
+        lines.append(f"M190 P{orig_mat_num}")
+        lines.append("M66 P3 L3 Q1")
+    lines.append("")
 
     nums = shape_numbers([pl.contour for pl in plans])
-
-    # DIMPLE layer: all spots first, before any cutting, so the sheet is still intact.
     has_cuts = any(pl.torch_path for pl in plans)
+
+    prev_phase: Optional[Tuple[str, str, str, int]] = None
+    prev_tag: str = ""
+
+    # 1. DIMPLE layer: all spots first, before any marking or cutting.
     if dimples:
         for n, c in enumerate(sorted(dimples, key=lambda c: c.orig_index), 1):
             cx, cy = dimple_center(c)
@@ -1456,12 +1566,82 @@ def generate_gcode(plans: List[CutPlan], kerf_width: float,
             lines.append("G90")
             lines.append("M5 $2")
             lines.append("")
-        if has_cuts:
-            # Pause before cutting so the operator can swap from Marking/Dimpling
-            # consumables to cutting consumables and set the 45XP mode/amperage.
-            lines.append(";ArcRunner:consumable-pause dimple->cut")
-            lines.append("M0")
+        prev_phase = _dimple_phase_key(material_name, machine_profile=machine_profile)
+        prev_tag = "dimple"
+
+    # 2. MARKAIR then MARKARGON: exact drawn path, no kerf/leads/direction change.
+    thc_disabled = False
+    if active_mark_groups:
+        for gas, grp, cfg in active_mark_groups:
+            cur_phase = (cfg["set_id"], cfg["mode"], cfg["gas"], int(cfg["amps"]))
+            cur_tag = f"mark_{gas}"
+            if prev_phase is not None and prev_phase != cur_phase:
+                lines.append(f";ArcRunner:consumable-pause {prev_tag}->{cur_tag}")
+                lines.append("M0")
+                lines.append("")
+
+            gas_label = cfg.get("gas_name") or gas.capitalize()
+            eff_style = "mark" if cfg.get("single_style") else cfg["style"]
+            style_label = "" if cfg.get("single_style") else (" Heavy" if cfg["style"] == "heavy" else " Light")
+            mat_label = f"Mark {gas_label}{style_label}"
+            lines.append(
+                f";ArcRunner:phase=mark gas={gas} style={eff_style} amps={int(cfg['amps'])} "
+                f"speed={_fmt_mat_val(cfg['speed_mm_min'])} ph={_fmt_mat_val(cfg['pierce_height_mm'])} "
+                f"ch={_fmt_mat_val(cfg['cut_height_mm'])} volts={_fmt_mat_val(cfg['arc_voltage'])}"
+            )
+            lines.append(
+                f"(o=0, na={mat_label}, "
+                f"ph={_fmt_mat_val(cfg['pierce_height_mm'])}, "
+                f"pd={_fmt_mat_val(cfg['pierce_delay_s'])}, "
+                f"ch={_fmt_mat_val(cfg['cut_height_mm'])}, "
+                f"fr={_fmt_mat_val(cfg['speed_mm_min'])}, "
+                f"kw=0, th={int(cfg.get('thc', 0))}, "
+                f"ca={int(cfg['amps'])}, "
+                f"cv={_fmt_mat_val(cfg['arc_voltage'])})"
+            )
+            if not thc_disabled and int(cfg.get("thc", 0)) == 0:
+                lines.append("M64 P2 (disable THC for marking)")
+                thc_disabled = True
             lines.append("")
+
+            default_layer = "MARKAIR" if gas == "air" else "MARKARGON"
+            for n, c in enumerate(sorted(grp, key=lambda c: c.orig_index), 1):
+                if len(c.points) < 2:
+                    continue
+                lines.append(f";Mark {n} (layer {c.layer.strip() or default_layer})")
+                p0 = c.points[0]
+                lines.append(f"G0 X{_fmt(p0[0])} Y{_fmt(p0[1])}")
+                lines.append("M3 $0 S1")
+                stroke_pts = list(c.points[1:])
+                if c.is_closed and _dist(c.points[-1], p0) > 1e-5:
+                    stroke_pts.append(p0)
+                first_move = True
+                for pt in stroke_pts:
+                    if first_move:
+                        lines.append(f"G1 X{_fmt(pt[0])} Y{_fmt(pt[1])} {CUT_FEED_WORD}")
+                        first_move = False
+                    else:
+                        lines.append(f"G1 X{_fmt(pt[0])} Y{_fmt(pt[1])}")
+                lines.append("M5 $0")
+                lines.append("")
+
+            prev_phase = cur_phase
+            prev_tag = cur_tag
+
+        # Restore THC and the operator's cutting material immediately after marking
+        # (before the M0 pause to cutting, or before M2 on a mark-only file).
+        if thc_disabled:
+            lines.append("M65 P2 (enable THC)")
+            thc_disabled = False
+        lines.append(f"M190 P{orig_mat_num}")
+        lines.append("M66 P3 L3 Q1")
+        lines.append("")
+
+    # 3. Pause before cutting if any dimple or mark preceded cuts.
+    if has_cuts and prev_phase is not None:
+        lines.append(f";ArcRunner:consumable-pause {prev_tag}->cut")
+        lines.append("M0")
+        lines.append("")
 
     for plan in plans:
         c = plan.contour
@@ -1514,8 +1694,12 @@ def process_gcode(
     material_name: str = "",
     require_marker: bool = True,
     placements: Optional[Dict[int, Point]] = None,
+    marking_style: str = "light",
+    material_num: Optional[int] = None,
+    machine_profile: Optional[dict] = None,
 ) -> FilterResult:
     """Process a LightBurn G-code string. Files that are not LightBurn exports pass through unchanged."""
+    style_norm = "heavy" if str(marking_style or "light").strip().lower() == "heavy" else "light"
     marked = has_marker(text)
     if require_marker and not marked:
         return FilterResult(
@@ -1529,12 +1713,24 @@ def process_gcode(
             plans=[],
             warnings=[],
             gcode=text,
+            marking_style=style_norm,
         )
 
     contours = parse_lightburn_gcode(text)
     warnings = analyze_contours(contours, overrides=overrides)
     dimples = [c for c in contours if is_dimple(c)]
-    cut_contours = [c for c in contours if not is_dimple(c)]
+    marks_air = [c for c in contours if c.role == "mark_air"]
+    marks_argon = [c for c in contours if c.role == "mark_argon"]
+    cut_contours = [c for c in contours if not is_non_cut(c)]
+
+    for gas, grp in (("air", marks_air), ("argon", marks_argon)):
+        if grp and marking_settings_for_material(
+            material_name, gas=gas, style=style_norm, profile=machine_profile
+        ) is None:
+            warnings.append(
+                f"MARK{gas.upper()} layer skipped: active plasma machine profile has no {gas} marking chart."
+            )
+
     ordered = order_contours(cut_contours)
     nums = shape_numbers(contours)
 
@@ -1604,6 +1800,11 @@ def process_gcode(
         lead_out_style=lead_out_style,
         material_name=material_name,
         dimples=dimples,
+        marks_air=marks_air,
+        marks_argon=marks_argon,
+        marking_style=style_norm,
+        material_num=material_num,
+        machine_profile=machine_profile,
     )
 
     return FilterResult(
@@ -1617,4 +1818,5 @@ def process_gcode(
         plans=plans,
         warnings=warnings,
         gcode=gcode,
+        marking_style=style_norm,
     )

@@ -151,16 +151,42 @@ def parse_program_timeline(path, ini_path, lightburn=False):
     except Exception:
         return None
 
-    # Which source lines set an explicit F (modal), so feed moves can be classed.
+    # Which source lines set an explicit F (modal), plus any temporary marking
+    # material feed/delay from (o=0, ... fr=..., pd=...) or ;ArcRunner:phase=mark.
     explicit_lines = {}
+    temp_mat_by_line = {}
     try:
         import re
         mode_explicit = False
+        cur_temp_mat = None
         with open(path, 'r', errors='replace') as f:
             for i, ln in enumerate(f, 1):
+                s = ln.strip()
+                if s.lower().startswith('(o=0'):
+                    m_fr = re.search(r'\bfr\s*=\s*([0-9]*\.?[0-9]+)', s, re.IGNORECASE)
+                    m_pd = re.search(r'\bpd\s*=\s*([0-9]*\.?[0-9]+)', s, re.IGNORECASE)
+                    cur_temp_mat = {
+                        'feed_mm_min': float(m_fr.group(1)) if m_fr else None,
+                        'pierce_delay': float(m_pd.group(1)) if m_pd else 0.0,
+                    }
+                elif s.lower().startswith(';arcrunner:phase=mark'):
+                    m_sp = re.search(r'\bspeed\s*=\s*([0-9]*\.?[0-9]+)', s, re.IGNORECASE)
+                    if m_sp:
+                        cur_temp_mat = {
+                            'feed_mm_min': float(m_sp.group(1)),
+                            'pierce_delay': 0.0,
+                        }
                 code = re.sub(r'\([^)]*\)', '', ln)
                 code = code.split(';')[0]
-                up = code.upper()
+                up = code.upper().strip()
+                if up.startswith('M190'):
+                    m_p = re.search(r'P\s*(\d+)', up)
+                    if m_p and int(m_p.group(1)) < 1000000:
+                        cur_temp_mat = None
+                elif re.match(r'^M0*65\b.*\bP0*2\b', up):
+                    cur_temp_mat = None
+                if cur_temp_mat is not None:
+                    temp_mat_by_line[i] = cur_temp_mat
                 if 'CUT-FEED-RATE' in up:
                     mode_explicit = False
                 else:
@@ -170,6 +196,7 @@ def parse_program_timeline(path, ini_path, lightburn=False):
                 explicit_lines[i] = mode_explicit and not lightburn
     except Exception:
         explicit_lines = {}
+        temp_mat_by_line = {}
 
     class _NullProgress:
         def update(self, *a):
@@ -226,6 +253,7 @@ def parse_program_timeline(path, ini_path, lightburn=False):
                 'z_mm': abs(dz),
                 'len3_mm': l3,
                 'feed_mm_min': feed_mm_min,
+                'temp_feed_mm_min': (temp_mat_by_line.get(self._lineno) or {}).get('feed_mm_min'),
                 'explicit': bool(explicit_lines.get(self._lineno, False)),
             }
             self.segments.append(seg)
@@ -585,7 +613,9 @@ class JobEstimateController:
                 return trapezoid_sec(seg['len3_mm'], v, a)
             return trapezoid_sec(seg['z_mm'], self._limits['z_vel'] * ovr, self._limits['z_acc'])
         # feed move
-        if seg['cut'] >= 0 and not seg['explicit']:
+        if seg.get('temp_feed_mm_min') and seg['temp_feed_mm_min'] > 0:
+            feed = float(seg['temp_feed_mm_min'])
+        elif seg['cut'] >= 0 and not seg['explicit']:
             feed = p['cut_feed']
         elif seg['feed_mm_min'] and seg['feed_mm_min'] > 0:
             feed = seg['feed_mm_min']

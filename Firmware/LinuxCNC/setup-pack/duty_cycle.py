@@ -10,14 +10,22 @@
 #   50% @ 45 A  (5:00 arc-on in any 10:00 rolling window)
 #   60% @ 41 A  (6:00 arc-on in any 10:00 rolling window)
 #  100% @ 32 A  (continuous)
-CUTTER_NAME = 'Hypertherm Powermax 45XP'
-WINDOW_SEC = 600.0            # 10-minute rolling window (seconds)
-DEFAULT_AMPS = 45.0           # Conservative fallback if CUT_AMPS is missing/invalid
-DUTY_RATINGS = (
-    (32.0, 1.00),             # (amps, duty_fraction) sorted ascending by amps
-    (41.0, 0.60),
-    (45.0, 0.50),
-)
+try:
+    import plasma_machine as _pm
+    _dc_spec = _pm.duty_cycle_spec()
+    CUTTER_NAME = _dc_spec['cutter_name']
+    WINDOW_SEC = _dc_spec['window_sec']
+    DEFAULT_AMPS = _dc_spec['default_amps']
+    DUTY_RATINGS = _dc_spec['ratings']
+except Exception:
+    CUTTER_NAME = 'Hypertherm Powermax 45XP'
+    WINDOW_SEC = 600.0            # 10-minute rolling window (seconds)
+    DEFAULT_AMPS = 45.0           # Conservative fallback if CUT_AMPS is missing/invalid
+    DUTY_RATINGS = (
+        (32.0, 1.00),             # (amps, duty_fraction) sorted ascending by amps
+        (41.0, 0.60),
+        (45.0, 0.50),
+    )
 
 # Extra seconds added to each estimated cut for arc-establish + pierce-to-cut Z move
 # while the arc is already lit.
@@ -364,6 +372,36 @@ def parse_program_cuts(path, ini_path):
             if os.path.isfile(param):
                 shutil.copy(param, tmp_param)
 
+        # Track temporary marking materials ((o=0, ... ca=, fr=) / ;ArcRunner:phase=mark)
+        # so marking strokes use their own amps (10-16 A -> 100% duty) and speed.
+        import re as _dc_re
+        temp_meta_by_line = {}
+        try:
+            cur_meta = None
+            with open(path, 'r', errors='replace') as mf:
+                for i, ln in enumerate(mf, 1):
+                    s = ln.strip()
+                    up = s.upper()
+                    if s.lower().startswith('(o=0'):
+                        m_ca = _dc_re.search(r'\bca\s*=\s*([0-9]*\.?[0-9]+)', s, _dc_re.IGNORECASE)
+                        m_fr = _dc_re.search(r'\bfr\s*=\s*([0-9]*\.?[0-9]+)', s, _dc_re.IGNORECASE)
+                        m_pd = _dc_re.search(r'\bpd\s*=\s*([0-9]*\.?[0-9]+)', s, _dc_re.IGNORECASE)
+                        cur_meta = {
+                            'amps': float(m_ca.group(1)) if m_ca else None,
+                            'feed_mm_min': float(m_fr.group(1)) if m_fr else None,
+                            'pierce_delay': float(m_pd.group(1)) if m_pd else 0.0,
+                        }
+                    elif up.startswith('M190'):
+                        m_p = _dc_re.search(r'P\s*(\d+)', up)
+                        if m_p and int(m_p.group(1)) < 1000000:
+                            cur_meta = None
+                    elif _dc_re.match(r'^M0*65\b.*\bP0*2\b', up):
+                        cur_meta = None
+                    if cur_meta is not None:
+                        temp_meta_by_line[i] = cur_meta
+        except Exception:
+            temp_meta_by_line = {}
+
         canon = _CutCanon(stat)
         canon.parameter_file = tmp_param
         unitcode = 'G%d' % (20 + (stat.linear_units == 1))
@@ -392,6 +430,15 @@ def parse_program_cuts(path, ini_path):
         result, _seq = gcode.parse(parse_path, canon, unitcode, '')
         if result > gcode.MIN_ERROR:
             return None
+        for c in canon.cuts:
+            tm = temp_meta_by_line.get(c['start_line'])
+            if tm:
+                if tm.get('amps') is not None:
+                    c['amps'] = tm['amps']
+                if tm.get('feed_mm_min') is not None:
+                    c['feed_mm_min'] = tm['feed_mm_min']
+                if tm.get('pierce_delay') is not None:
+                    c['pierce_delay'] = tm['pierce_delay']
         return canon.cuts
     except Exception:
         return None
@@ -503,6 +550,12 @@ class DutyCycleController:
         if cut is None:
             return FALLBACK_CUT_SEC
         feed, pierce_d, puddle_d, pause_e, feed_ovr = self._read_cut_params()
+        if cut.get('feed_mm_min') and cut['feed_mm_min'] > 1.0:
+            feed = float(cut['feed_mm_min'])
+        if cut.get('pierce_delay') is not None:
+            pierce_d = max(0.0, float(cut['pierce_delay']))
+            puddle_d = 0.0
+            pause_e = 0.0
         # Conservative: if operator lowered feed override below 100%, cut takes longer.
         eff_feed = feed * min(1.0, max(0.1, feed_ovr))
         move_sec = (cut['length_mm'] / eff_feed) * 60.0 if eff_feed > 0 else 0.0

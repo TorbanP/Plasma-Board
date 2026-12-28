@@ -363,7 +363,7 @@ PY
 # qtplasmac_custom.py creates qtplasmac.laser_touch and qtplasmac.units_toggle at startup.
 # user_periodic.py rewrites the TORCH MODE / LASER MODE label (found by its code) and the
 # DRO top bar UNITS MM / UNITS INCH label every ~100 ms.
-for f in qtplasmac_custom.py user_periodic.py duty_cycle.py tip_change.py job_estimate.py axis_goto.py kerf_core.py kerf_review.py custom_filter.py arcrunner_postgui.hal; do
+for f in qtplasmac_custom.py user_periodic.py plasma_machine.py duty_cycle.py tip_change.py job_estimate.py axis_goto.py kerf_core.py kerf_review.py custom_filter.py arcrunner_postgui.hal; do
     if [ ! -f "$PACK_DIR/$f" ]; then
         echo "Missing $PACK_DIR/$f"
         exit 1
@@ -385,6 +385,15 @@ for f in qtplasmac_custom.py user_periodic.py; do
     cp -f "$PACK_DIR/$f" "$CFG/$f"
     echo "Dynamic-label helper -> $CFG/$f"
 done
+
+# plasma_machine.py & plasma_machines/*.json: plasma cutter profile data.
+if [ -f "$CFG/plasma_machine.py" ] && ! cmp -s "$PACK_DIR/plasma_machine.py" "$CFG/plasma_machine.py"; then
+    backup "$CFG/plasma_machine.py"
+fi
+cp -f "$PACK_DIR/plasma_machine.py" "$CFG/plasma_machine.py"
+mkdir -p "$CFG/plasma_machines"
+cp -f "$PACK_DIR"/plasma_machines/*.json "$CFG/plasma_machines/"
+echo "Plasma machine profiles -> $CFG/plasma_machine.py + $CFG/plasma_machines/"
 
 # duty_cycle.py: plasma duty-cycle limiter module (imported by qtplasmac_custom.py).
 if [ -f "$CFG/duty_cycle.py" ] && ! cmp -s "$PACK_DIR/duty_cycle.py" "$CFG/duty_cycle.py"; then

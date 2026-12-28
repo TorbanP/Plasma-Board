@@ -60,6 +60,8 @@ C_AMB = "#ffc23d"
 C_RED = "#ff4d4d"
 C_METAL = "#1b2b20"
 C_DIMPLE = "#f5f5f5"   # dimple (spotting) markers
+C_MARK_AIR = "#ffe047"     # MARKAIR layer (yellow-gold, dot-dash)
+C_MARK_ARGON = "#a78bfa"   # MARKARGON layer (violet, dotted)
 
 _FONTS_LOADED = False
 
@@ -137,7 +139,7 @@ class CutCanvasWidget(QWidget):
         if not self._result or self._scale <= 0:
             return None
         wpt = self._to_world(pos)
-        closed = [c for c in self._result.contours if c.is_closed and not kc.is_dimple(c)]
+        closed = [c for c in self._result.contours if c.is_closed and not kc.is_non_cut(c)]
         # Nearest outline within 14 px wins (works for holes and outer edges alike)
         best = None
         best_d = 14.0 / self._scale
@@ -200,7 +202,7 @@ class CutCanvasWidget(QWidget):
         if not self._result or self._scale <= 0:
             return None
         wpt = self._to_world(pos)
-        closed = [c for c in self._result.contours if c.is_closed and not kc.is_dimple(c)]
+        closed = [c for c in self._result.contours if c.is_closed and not kc.is_non_cut(c)]
         # Prefer innermost (highest depth) containing contour, or closest outline within 10 px
         best_edge = None
         best_d = 10.0 / self._scale
@@ -319,7 +321,7 @@ class CutCanvasWidget(QWidget):
         self._compute_transform()
 
         # 1. Shade kept metal (sorted by nesting depth)
-        closed = [c for c in self._result.contours if c.is_closed and not kc.is_dimple(c)]
+        closed = [c for c in self._result.contours if c.is_closed and not kc.is_non_cut(c)]
         for c in sorted(closed, key=lambda x: x.depth):
             fill_col = QColor(C_METAL) if c.cut_type == "outside" else QColor(C_CANVAS)
             poly = QPolygonF([self._to_screen(pt) for pt in c.points])
@@ -452,7 +454,32 @@ class CutCanvasWidget(QWidget):
                 p.setBrush(QBrush(dcol))
                 p.drawEllipse(q, 2.0, 2.0)
 
-        # 3. Warning banner if overlaps or tiny holes exist
+        # 2c. Marking paths (MARKAIR & MARKARGON): exact drawn path, distinct color & line style.
+        # Not clickable, not flippable, no leads.
+        marks = [c for c in self._result.contours if kc.is_mark(c)]
+        if marks:
+            for c in marks:
+                if len(c.points) < 2:
+                    continue
+                if c.role == "mark_argon":
+                    pen = QPen(QColor(C_MARK_ARGON), 2.6, Qt.CustomDashLine)
+                    pen.setDashPattern([2, 4])
+                    pen.setCapStyle(Qt.RoundCap)
+                else:
+                    pen = QPen(QColor(C_MARK_AIR), 2.4, Qt.CustomDashLine)
+                    pen.setDashPattern([8, 3, 2, 3])
+                    pen.setCapStyle(Qt.RoundCap)
+                p.setBrush(Qt.NoBrush)
+                p.setPen(pen)
+                path_q = QPainterPath()
+                path_q.moveTo(self._to_screen(c.points[0]))
+                for pt in c.points[1:]:
+                    path_q.lineTo(self._to_screen(pt))
+                if c.is_closed:
+                    path_q.closeSubpath()
+                p.drawPath(path_q)
+
+                # 3. Warning banner if overlaps or tiny holes exist
         if self._result.warnings:
             banner = QRectF(10, 10, self.width() - 20, 28)
             p.setPen(QPen(QColor(C_AMB), 1.5))
@@ -478,41 +505,69 @@ class LegendWidget(QWidget):
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
-        p.setFont(QFont("IBM Plex Sans", 10))
+        p.setFont(QFont("IBM Plex Sans", 9))
         items = [
-            (C_OUT, "Outside", False),
-            (C_IN, "Inside", False),
-            (C_NK, "No kerf", False),
-            (C_OUT_DASH, "Torch path", True),
-            ("#ffffff", "Lead-in", False),
+            (C_OUT, "Outside", None),
+            (C_IN, "Inside", None),
+            (C_NK, "No kerf", None),
+            (C_OUT_DASH, "Torch path", [5, 3]),
+            ("#ffffff", "Lead-in", None),
         ]
         x = 6
         y = 13
         fm = p.fontMetrics()
-        for col, label, is_dash in items:
-            pen = QPen(QColor(col), 2.5, Qt.DashLine if is_dash else Qt.SolidLine)
-            if is_dash:
-                pen.setDashPattern([5, 3])
+        gap = 13
+        line_w = 22
+        for col, label, dash in items:
+            if dash:
+                pen = QPen(QColor(col), 2.2, Qt.CustomDashLine)
+                pen.setDashPattern(dash)
+            else:
+                pen = QPen(QColor(col), 2.2, Qt.SolidLine)
             p.setPen(pen)
-            p.drawLine(x, y, x + 28, y)
+            p.drawLine(x, y, x + line_w, y)
             p.setPen(QColor(col))
-            p.drawText(x + 35, y + 4, label)
-            x += 35 + fm.horizontalAdvance(label) + 22
+            p.drawText(x + line_w + 5, y + 4, label)
+            x += line_w + 5 + fm.horizontalAdvance(label) + gap
+
+        # Pierce dot
         p.setPen(Qt.NoPen)
         p.setBrush(QBrush(QColor(C_RED)))
-        p.drawEllipse(QPointF(x + 5, y), 4.5, 4.5)
+        p.drawEllipse(QPointF(x + 4, y), 4.0, 4.0)
         p.setPen(QColor("#ff8080"))
-        p.drawText(x + 16, y + 4, "Pierce")
-        x += 16 + fm.horizontalAdvance("Pierce") + 22
+        p.drawText(x + 13, y + 4, "Pierce")
+        x += 13 + fm.horizontalAdvance("Pierce") + gap
+
+        # Dimple crosshair
         dcol = QColor(C_DIMPLE)
-        cx = x + 7
+        cx = x + 6
         p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(dcol, 1.8))
-        p.drawEllipse(QPointF(cx, y), 4.5, 4.5)
-        p.drawLine(QPointF(cx - 8, y), QPointF(cx + 8, y))
-        p.drawLine(QPointF(cx, y - 8), QPointF(cx, y + 8))
+        p.setPen(QPen(dcol, 1.6))
+        p.drawEllipse(QPointF(cx, y), 4.0, 4.0)
+        p.drawLine(QPointF(cx - 7, y), QPointF(cx + 7, y))
+        p.drawLine(QPointF(cx, y - 7), QPointF(cx, y + 7))
         p.setPen(dcol)
-        p.drawText(x + 20, y + 4, "Dimple")
+        p.drawText(x + 17, y + 4, "Dimple")
+        x += 17 + fm.horizontalAdvance("Dimple") + gap
+
+        # Mark Air (dot-dash yellow-gold)
+        pen_air = QPen(QColor(C_MARK_AIR), 2.2, Qt.CustomDashLine)
+        pen_air.setDashPattern([7, 3, 2, 3])
+        pen_air.setCapStyle(Qt.RoundCap)
+        p.setPen(pen_air)
+        p.drawLine(x, y, x + line_w, y)
+        p.setPen(QColor(C_MARK_AIR))
+        p.drawText(x + line_w + 5, y + 4, "Mark Air")
+        x += line_w + 5 + fm.horizontalAdvance("Mark Air") + gap
+
+        # Mark Argon (dotted violet)
+        pen_arg = QPen(QColor(C_MARK_ARGON), 2.4, Qt.CustomDashLine)
+        pen_arg.setDashPattern([2, 4])
+        pen_arg.setCapStyle(Qt.RoundCap)
+        p.setPen(pen_arg)
+        p.drawLine(x, y, x + line_w, y)
+        p.setPen(QColor(C_MARK_ARGON))
+        p.drawText(x + line_w + 5, y + 4, "Mark Argon")
 
 
 # ---------------------------------------------------------------------------
@@ -537,6 +592,7 @@ class CutSetupDialog(QDialog):
         parent=None,
         lead_in_manual: bool = False,
         placements: Optional[Dict[int, kc.Point]] = None,
+        marking_style: str = "light",
     ):
         super().__init__(parent)
         ensure_fonts_loaded()
@@ -559,6 +615,7 @@ class CutSetupDialog(QDialog):
         self._placements: Dict[int, kc.Point] = {
             int(k): (float(v[0]), float(v[1])) for k, v in (placements or {}).items()
         }
+        self._marking_style = "heavy" if str(marking_style or "light").strip().lower() == "heavy" else "light"
         self._mode = "flip"
         self._result: Optional[kc.FilterResult] = None
 
@@ -594,17 +651,24 @@ class CutSetupDialog(QDialog):
             }}
             QLabel#SectionTitle {{
                 font-family: "Oxanium";
-                font-size: 13pt;
+                font-size: 12pt;
                 font-weight: 600;
                 color: {C_FG};
-                margin-top: 8px;
+                margin-top: 4px;
             }}
             QLabel#SectionTitleMagenta {{
                 font-family: "Oxanium";
-                font-size: 13pt;
+                font-size: 12pt;
                 font-weight: 600;
                 color: {C_NK};
-                margin-top: 8px;
+                margin-top: 4px;
+            }}
+            QLabel#SectionTitleMark {{
+                font-family: "Oxanium";
+                font-size: 12pt;
+                font-weight: 600;
+                color: {C_MARK_AIR};
+                margin-top: 4px;
             }}
             QLabel#DimText {{
                 font-family: "IBM Plex Sans";
@@ -711,7 +775,7 @@ class CutSetupDialog(QDialog):
 
         # Right panel
         panel = QVBoxLayout()
-        panel.setSpacing(8)
+        panel.setSpacing(5)
         panel_w = QWidget()
         panel_w.setFixedWidth(340)
         panel_w.setLayout(panel)
@@ -754,19 +818,39 @@ class CutSetupDialog(QDialog):
             panel, "Style", self._lead_out_style, self._set_lead_out_style
         )
 
+        # MARKING
+        mk_title = QLabel("MARKING")
+        mk_title.setObjectName("SectionTitleMark")
+        panel.addWidget(mk_title)
+
+        mk_row = QHBoxLayout()
+        mk_lbl = QLabel("Depth")
+        mk_lbl.setFixedWidth(120)
+        mk_lbl.setStyleSheet(f"color: {C_FG}; font-size: 11pt;")
+        self.mk_light_btn = QPushButton("Light")
+        self.mk_light_btn.setFixedSize(88, 32)
+        self.mk_heavy_btn = QPushButton("Heavy")
+        self.mk_heavy_btn.setFixedSize(88, 32)
+        self.mk_light_btn.clicked.connect(lambda: self._set_marking_style("light"))
+        self.mk_heavy_btn.clicked.connect(lambda: self._set_marking_style("heavy"))
+        mk_row.addWidget(mk_lbl)
+        mk_row.addWidget(self.mk_light_btn)
+        mk_row.addWidget(self.mk_heavy_btn)
+        mk_row.addStretch(1)
+        panel.addLayout(mk_row)
+        self._style_toggle_pair(self.mk_light_btn, self.mk_heavy_btn, self._marking_style == "light")
+
+        self.mk_info_lbl = QLabel("")
+        self.mk_info_lbl.setWordWrap(True)
+        self.mk_info_lbl.setStyleSheet(f"color: {C_DIM}; font-family: 'IBM Plex Mono'; font-size: 9.5pt;")
+        panel.addWidget(self.mk_info_lbl)
+
         # NO-KERF CUTS
         nk_title = QLabel("NO-KERF CUTS")
         nk_title.setObjectName("SectionTitleMagenta")
         panel.addWidget(nk_title)
 
-        nk_row = QHBoxLayout()
-        nk_lbl = QLabel("Open paths are always no kerf")
-        nk_lbl.setStyleSheet(f"color: {C_FG}; font-size: 11pt;")
-        nk_row.addWidget(nk_lbl)
-        nk_row.addStretch(1)
-        panel.addLayout(nk_row)
-
-        nk_note = QLabel("No offset and no lead-in on\nopen paths.")
+        nk_note = QLabel("Open paths: no offset, no lead-in.")
         nk_note.setObjectName("DimText")
         panel.addWidget(nk_note)
 
@@ -794,7 +878,7 @@ class CutSetupDialog(QDialog):
 
         self.counts_lbl = QLabel("")
         self.counts_lbl.setWordWrap(True)
-        self.counts_lbl.setObjectName("MonoInfo")
+        self.counts_lbl.setStyleSheet(f"color: {C_FG}; font-family: 'IBM Plex Mono'; font-size: 9.5pt;")
         panel.addWidget(self.counts_lbl)
 
         panel.addStretch(1)
@@ -893,7 +977,7 @@ class CutSetupDialog(QDialog):
         if not self._result:
             return
         target = next((c for c in self._result.contours if c.id == contour_id and c.is_closed), None)
-        if target is None or target.cut_type == "no_kerf" or kc.is_dimple(target):
+        if target is None or target.cut_type == "no_kerf" or kc.is_non_cut(target):
             return
         plan = next((pl for pl in self._result.plans if pl.contour.id == contour_id), None)
         if plan is None or len(plan.torch_path) < 2:
@@ -946,11 +1030,42 @@ class CutSetupDialog(QDialog):
         self._style_toggle(self.lo_arc_btn, self.lo_line_btn, st)
         self._recompute()
 
+    def _set_marking_style(self, st: str) -> None:
+        self._marking_style = "heavy" if st == "heavy" else "light"
+        self._style_toggle_pair(self.mk_light_btn, self.mk_heavy_btn, self._marking_style == "light")
+        self._recompute()
+
+    def _refresh_marking_info(self) -> None:
+        mat_name = self.mat_combo.currentText()
+        air_cfg = kc.marking_settings_for_material(mat_name, gas="air", style=self._marking_style)
+        arg_cfg = kc.marking_settings_for_material(mat_name, gas="argon", style=self._marking_style)
+        if air_cfg is None and arg_cfg is None:
+            self.mk_light_btn.setEnabled(False)
+            self.mk_heavy_btn.setEnabled(False)
+            self.mk_info_lbl.setText("Not supported by active plasma profile.")
+            return
+        self.mk_light_btn.setEnabled(True)
+        self.mk_heavy_btn.setEnabled(True)
+        has_air = bool(self._result and any(c.role == "mark_air" for c in self._result.contours))
+        has_arg = bool(self._result and any(c.role == "mark_argon" for c in self._result.contours))
+        lines = []
+        if air_cfg is not None and (has_air or not has_arg):
+            lines.append(
+                f"Air:   {air_cfg['amps']} A | {int(round(air_cfg['speed_mm_min']))} mm/min | {air_cfg['cut_height_mm']:.1f} mm"
+            )
+        if arg_cfg is not None and (has_arg or not has_air):
+            lines.append(
+                f"Argon: {arg_cfg['amps']} A | {int(round(arg_cfg['speed_mm_min']))} mm/min | {arg_cfg['cut_height_mm']:.1f} mm"
+            )
+        if (air_cfg and air_cfg.get("single_style")) or (arg_cfg and arg_cfg.get("single_style")):
+            lines.append("Aluminum uses one marking setting.")
+        self.mk_info_lbl.setText("\n".join(lines))
+
     def _flip_shape(self, contour_id: int) -> None:
         if not self._result:
             return
         target = next((c for c in self._result.contours if c.id == contour_id and c.is_closed), None)
-        if target is None or kc.is_dimple(target):
+        if target is None or kc.is_non_cut(target):
             return
         # Flip ONLY this shape; nested shapes stay untouched
         self._overrides[contour_id] = "inside" if target.cut_type == "outside" else "outside"
@@ -968,17 +1083,26 @@ class CutSetupDialog(QDialog):
             material_name=self.mat_combo.currentText(),
             require_marker=False,
             placements=self._placements,
+            marking_style=self._marking_style,
+            material_num=self._selected_mat_num,
         )
         self.canvas.set_result(self._result)
+        self._refresh_marking_info()
         out_c = sum(1 for c in self._result.contours if c.cut_type == "outside")
         in_c = sum(1 for c in self._result.contours if c.cut_type == "inside")
-        nk_c = sum(1 for c in self._result.contours if c.cut_type == "no_kerf" and not kc.is_dimple(c))
+        nk_c = sum(1 for c in self._result.contours if c.cut_type == "no_kerf" and not kc.is_non_cut(c))
         dm_c = sum(1 for c in self._result.contours if kc.is_dimple(c))
+        ma_c = sum(1 for c in self._result.contours if c.role == "mark_air")
+        mg_c = sum(1 for c in self._result.contours if c.role == "mark_argon")
         parts = [f"{out_c} outside", f"{in_c} inside"]
         if nk_c:
             parts.append(f"{nk_c} no kerf")
         if dm_c:
             parts.append(f"{dm_c} dimple" + ("s" if dm_c != 1 else ""))
+        if ma_c:
+            parts.append(f"{ma_c} mark air")
+        if mg_c:
+            parts.append(f"{mg_c} mark argon")
         self.counts_lbl.setText("  ".join(parts))
 
     def get_settings(self) -> dict:
@@ -991,6 +1115,7 @@ class CutSetupDialog(QDialog):
             "lead_in_style": self._lead_in_style,
             "lead_out_len": self._lead_out_len,
             "lead_out_style": self._lead_out_style,
+            "marking_style": self._marking_style,
             "overrides": dict(self._overrides),
             "placements": {k: [v[0], v[1]] for k, v in self._placements.items()},
         }
@@ -1033,14 +1158,19 @@ class KerfController:
 
         # Load saved lead preferences
         prefs = getattr(self.h, "PREFS", None)
+        self._last_real_mat_num: Optional[int] = None
+        self._last_real_mat_name: str = ""
         if prefs is not None:
             self.lead_in_style = str(prefs.getpref("Lead in style", "arc", str, self.PREF_SECTION))
             self.lead_out_len = float(prefs.getpref("Lead out length", 0.0, float, self.PREF_SECTION))
             self.lead_out_style = str(prefs.getpref("Lead out style", "line", str, self.PREF_SECTION))
+            _mk = str(prefs.getpref("Marking style", "light", str, self.PREF_SECTION) or "light").strip().lower()
+            self.marking_style = "heavy" if _mk == "heavy" else "light"
         else:
             self.lead_in_style = "arc"
             self.lead_out_len = 0.0
             self.lead_out_style = "line"
+            self.marking_style = "light"
 
         self._sync_state_file()
         self.STATUS.connect("file-loaded", self._on_file_loaded)
@@ -1075,6 +1205,11 @@ class KerfController:
         out: List[Tuple[int, str, float, float]] = []
         md = getattr(self.h, "materialDict", None) or {}
         for k in sorted(md.keys()):
+            try:
+                if int(k) >= 1000000:
+                    continue
+            except Exception:
+                continue
             v = md[k]
             try:
                 # QtPlasmaC materialDict: [name, kerf, pierceH, pierceD, pjH, pjD, cutH, cutSpeed, ...]
@@ -1083,7 +1218,26 @@ class KerfController:
                 pass
         return out
 
+    def _select_material_num(self, mat_num: int) -> bool:
+        try:
+            prefix = f"{int(mat_num):05d}: "
+            for i in range(self.h.w.materials_box.count()):
+                if self.h.w.materials_box.itemText(i).startswith(prefix):
+                    self.h.w.materials_box.setCurrentIndex(i)
+                    return True
+        except Exception:
+            pass
+        return False
+
     def _sync_state_file(self) -> None:
+        cur_num = self._current_material_num()
+        if cur_num >= 1000000:
+            # Never overwrite cutting kerf/material state with a temporary marking material.
+            return
+        cur_name = self._current_material_name()
+        self._last_real_mat_num = cur_num
+        if cur_name:
+            self._last_real_mat_name = cur_name
         kerf = self._live_kerf()
         self._last_kerf = kerf
         ov_serialized = {
@@ -1092,7 +1246,9 @@ class KerfController:
         }
         state = {
             "kerf_width": kerf,
-            "material_name": self._current_material_name(),
+            "material_num": cur_num,
+            "material_name": cur_name,
+            "marking_style": self.marking_style,
             "lead_in_by_file": dict(self._lead_in_by_file),
             "lead_in_style": self.lead_in_style,
             "lead_out_len": self.lead_out_len,
@@ -1116,6 +1272,7 @@ class KerfController:
             prefs.putpref("Lead in style", self.lead_in_style, str, self.PREF_SECTION)
             prefs.putpref("Lead out length", self.lead_out_len, float, self.PREF_SECTION)
             prefs.putpref("Lead out style", self.lead_out_style, str, self.PREF_SECTION)
+            prefs.putpref("Marking style", self.marking_style, str, self.PREF_SECTION)
         except Exception:
             pass
 
@@ -1311,6 +1468,7 @@ class KerfController:
                 lead_out_style=self.lead_out_style,
                 overrides=self._overrides_by_file.get(path, {}),
                 placements=self._placements_by_file.get(path, {}),
+                marking_style=self.marking_style,
                 parent=self.h.w,
             )
             if dlg.exec_() == QDialog.Accepted and self._is_idle():
@@ -1322,6 +1480,7 @@ class KerfController:
                 self.lead_in_style = cfg["lead_in_style"]
                 self.lead_out_len = cfg["lead_out_len"]
                 self.lead_out_style = cfg["lead_out_style"]
+                self.marking_style = cfg.get("marking_style", "light")
                 self._overrides_by_file[path] = cfg["overrides"]
                 self._placements_by_file[path] = {
                     int(k): (float(v[0]), float(v[1])) for k, v in cfg.get("placements", {}).items()
@@ -1380,6 +1539,16 @@ class KerfController:
             self._reload_started_at = None
             self._internal_reload = False
             self._suppress_next_dialog = False
+        cur_mat_num = self._current_material_num()
+        if cur_mat_num >= 1000000:
+            if self._is_idle() and self._last_real_mat_num is not None:
+                self._select_material_num(self._last_real_mat_num)
+            return
+        self._last_real_mat_num = cur_mat_num
+        cur_mat_name = self._current_material_name()
+        if cur_mat_name:
+            self._last_real_mat_name = cur_mat_name
+
         kerf = self._live_kerf()
         if self._last_kerf is None or abs(kerf - self._last_kerf) > 1e-4:
             self._sync_state_file()

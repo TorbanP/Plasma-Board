@@ -88,6 +88,27 @@ try:
                     # Older kerf_core still loaded in a running QtPlasmaC session
                     _ar_lead_in = float(_ar_state.get("lead_in_len", 5.0))
 
+            _ar_mat_num = _ar_state.get("material_num", None)
+            if _ar_mat_num is None:
+                try:
+                    _ar_mn_out = _ar_sub.check_output(
+                        ["halcmd", "getp", self.matNumPin],
+                        stderr=_ar_sub.DEVNULL,
+                        timeout=2,
+                    ).decode("utf-8", errors="replace").strip()
+                    _ar_mn_val = int(float(_ar_mn_out))
+                    if 0 <= _ar_mn_val < 1000000:
+                        _ar_mat_num = _ar_mn_val
+                except Exception:
+                    _ar_mat_num = 0
+            else:
+                try:
+                    _ar_mat_num = int(_ar_mat_num)
+                    if _ar_mat_num < 0 or _ar_mat_num >= 1000000:
+                        _ar_mat_num = 0
+                except Exception:
+                    _ar_mat_num = 0
+
             _ar_res = _ar_kc.process_gcode(
                 _ar_raw,
                 kerf_width=float(_ar_kerf),
@@ -99,6 +120,8 @@ try:
                 material_name=str(_ar_state.get("material_name", "")),
                 require_marker=True,
                 **({"placements": _ar_file_pl} if "placements" in _ar_kc.process_gcode.__code__.co_varnames else {}),
+                **({"marking_style": str(_ar_state.get("marking_style", "light"))} if "marking_style" in _ar_kc.process_gcode.__code__.co_varnames else {}),
+                **({"material_num": _ar_mat_num} if "material_num" in _ar_kc.process_gcode.__code__.co_varnames else {}),
             )
 
             _ar_out_file = _ar_os.path.join(self.tmpPath, "arcrunner_kerf_filtered.ngc")

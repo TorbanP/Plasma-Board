@@ -1,0 +1,254 @@
+{
+  "schema_version": 1,
+  "id": "powermax45xp",
+  "name": "Hypertherm Powermax 45XP",
+  "short_name": "45XP",
+  "manufacturer": "Hypertherm",
+  "manual": "Operator Manual 809240",
+  "material_file": "qtplasmac-metric_material.cfg",
+  "amperage": {
+    "min": 10,
+    "max": 45,
+    "default_cut": 45,
+    "marking_max": 25
+  },
+  "supported_gases": {
+    "air": {
+      "id": "air",
+      "name": "Air"
+    },
+    "argon": {
+      "id": "argon",
+      "name": "Argon"
+    }
+  },
+  "default_cut_gas": "air",
+  "modes": {
+    "cut": "Cut",
+    "marking": "Gouge / Marking"
+  },
+  "wear_limits": {
+    "torch_hours": 3,
+    "pierce_count": 0
+  },
+  "duty_cycle": {
+    "window_sec": 600,
+    "default_amps": 45,
+    "ratings": [
+      [
+        32,
+        1
+      ],
+      [
+        41,
+        0.6
+      ],
+      [
+        45,
+        0.5
+      ]
+    ]
+  },
+  "consumable_set_order": [
+    "std_45a",
+    "finecut",
+    "marking"
+  ],
+  "default_cutting_set": "std_45a",
+  "cutting_set_rules": [
+    {
+      "match_any": [
+        "FINECUT",
+        "FINE CUT"
+      ],
+      "set_id": "finecut"
+    }
+  ],
+  "consumable_sets": {
+    "std_45a": {
+      "id": "std_45a",
+      "name": "Standard 45A",
+      "nozzle": "220941",
+      "shield": "220817",
+      "cap": "220854",
+      "cap_ohmic": "220953",
+      "electrode": "220842",
+      "swirl": "220857",
+      "parts_line1": "Nozzle 220941  |  Shield 220817",
+      "parts_line2": "Cap 220854 (ohmic 220953)  |  Electrode 220842  |  Swirl 220857"
+    },
+    "finecut": {
+      "id": "finecut",
+      "name": "FineCut",
+      "nozzle": "220930",
+      "shield": "220955 / 220948",
+      "cap": "220854",
+      "cap_ohmic": "220953",
+      "electrode": "220842",
+      "swirl": "220947",
+      "parts_line1": "Nozzle 220930  |  Deflector 220955 or Shield 220948",
+      "parts_line2": "Cap 220854 (ohmic 220953)  |  Electrode 220842  |  Swirl 220947"
+    },
+    "marking": {
+      "id": "marking",
+      "name": "Marking / Dimpling",
+      "nozzle": "420415",
+      "shield": "420542",
+      "cap": "220854",
+      "cap_ohmic": "220953",
+      "electrode": "220842",
+      "swirl": "220857",
+      "parts_line1": "Nozzle 420415  |  Shield 420542",
+      "parts_line2": "Cap 220854 (ohmic 220953)  |  Electrode 220842  |  Swirl 220857"
+    }
+  },
+  "dimple": {
+    "consumable_set": "marking",
+    "mode": "Gouge / Marking",
+    "gas": "air",
+    "charts": {
+      "air": {
+        "mild_steel": {
+          "pierce_height_mm": 6.4,
+          "spotting_time_ms": 50,
+          "amps": 10
+        },
+        "stainless": {
+          "pierce_height_mm": 6.4,
+          "spotting_time_ms": 50,
+          "amps": 10
+        },
+        "aluminum": {
+          "pierce_height_mm": 3.2,
+          "spotting_time_ms": 150,
+          "amps": 10
+        }
+      },
+      "argon": {
+        "mild_steel": {
+          "pierce_height_mm": 3.2,
+          "spotting_time_ms": 250,
+          "amps": 20
+        },
+        "stainless": {
+          "pierce_height_mm": 3.2,
+          "spotting_time_ms": 250,
+          "amps": 10
+        },
+        "aluminum": {
+          "pierce_height_mm": 0.5,
+          "spotting_time_ms": 400,
+          "amps": 20
+        }
+      }
+    }
+  },
+  "marking": {
+    "consumable_set": "marking",
+    "mode": "Gouge / Marking",
+    "max_amps": 25,
+    "thc": 0,
+    "default_style": "light",
+    "charts": {
+      "air": {
+        "mild_steel": {
+          "light": {
+            "amps": 10,
+            "cut_height_mm": 6.4,
+            "pierce_height_mm": 6.4,
+            "pierce_delay_s": 0,
+            "speed_mm_min": 2540,
+            "arc_voltage": 134
+          },
+          "heavy": {
+            "amps": 10,
+            "cut_height_mm": 4.6,
+            "pierce_height_mm": 4.6,
+            "pierce_delay_s": 0,
+            "speed_mm_min": 2540,
+            "arc_voltage": 111
+          }
+        },
+        "stainless": {
+          "light": {
+            "amps": 10,
+            "cut_height_mm": 5.1,
+            "pierce_height_mm": 5.1,
+            "pierce_delay_s": 0,
+            "speed_mm_min": 5080,
+            "arc_voltage": 123
+          },
+          "heavy": {
+            "amps": 10,
+            "cut_height_mm": 6.4,
+            "pierce_height_mm": 6.4,
+            "pierce_delay_s": 0,
+            "speed_mm_min": 3175,
+            "arc_voltage": 133
+          }
+        },
+        "aluminum": {
+          "single_style": true,
+          "default": {
+            "amps": 11,
+            "cut_height_mm": 2.5,
+            "pierce_height_mm": 5.1,
+            "pierce_delay_s": 0,
+            "speed_mm_min": 5080,
+            "arc_voltage": 98
+          }
+        }
+      },
+      "argon": {
+        "mild_steel": {
+          "light": {
+            "amps": 10,
+            "cut_height_mm": 2,
+            "pierce_height_mm": 2,
+            "pierce_delay_s": 0,
+            "speed_mm_min": 3175,
+            "arc_voltage": 44
+          },
+          "heavy": {
+            "amps": 15,
+            "cut_height_mm": 1.5,
+            "pierce_height_mm": 1.5,
+            "pierce_delay_s": 0,
+            "speed_mm_min": 3175,
+            "arc_voltage": 42
+          }
+        },
+        "stainless": {
+          "light": {
+            "amps": 12,
+            "cut_height_mm": 2.5,
+            "pierce_height_mm": 2.5,
+            "pierce_delay_s": 0,
+            "speed_mm_min": 3175,
+            "arc_voltage": 46
+          },
+          "heavy": {
+            "amps": 15,
+            "cut_height_mm": 2.5,
+            "pierce_height_mm": 2.5,
+            "pierce_delay_s": 0,
+            "speed_mm_min": 2540,
+            "arc_voltage": 46
+          }
+        },
+        "aluminum": {
+          "single_style": true,
+          "default": {
+            "amps": 16,
+            "cut_height_mm": 0.5,
+            "pierce_height_mm": 0.5,
+            "pierce_delay_s": 0,
+            "speed_mm_min": 4445,
+            "arc_voltage": 42
+          }
+        }
+      }
+    }
+  },
+  "air_pressure": null
+}
