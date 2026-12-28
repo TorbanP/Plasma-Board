@@ -1075,11 +1075,13 @@ class KerfController:
         try:
             orig_reload = h.file_reload_clicked
 
-            def reload_wrapper(*a, _orig=orig_reload, **kw):
+            def reload_wrapper(*_a, _orig=orig_reload, **_kw):
+                # The RELOAD button's clicked signal passes a bool that
+                # file_reload_clicked() does not accept, so drop it.
                 self._user_open = False
                 self._internal_reload = True
                 try:
-                    return _orig(*a, **kw)
+                    return _orig()
                 finally:
                     # file-loaded is emitted while the program is opened; if the
                     # reload did not load anything, drop the flag shortly after.
