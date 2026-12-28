@@ -47,12 +47,12 @@ try:
             _ar_real_in = _ar_os.path.abspath(self.inFile)
             _ar_all_ov = _ar_state.get("overrides", {})
             _ar_file_ov_raw = _ar_all_ov.get(_ar_real_in, {}) if isinstance(_ar_all_ov, dict) else {}
-            def _ar_per_file(key):
-                table = _ar_state.get(key, {})
-                if not isinstance(table, dict):
-                    return {}
-                val = table.get(_ar_real_in)
-                return val if isinstance(val, dict) else {}
+            # No helper functions here: this file is exec()'d inside a method, so
+            # a nested function cannot see these local variables.
+            _ar_all_pl = _ar_state.get("placements", {})
+            _ar_file_pl_raw = _ar_all_pl.get(_ar_real_in, {}) if isinstance(_ar_all_pl, dict) else {}
+            if not isinstance(_ar_file_pl_raw, dict):
+                _ar_file_pl_raw = {}
 
             _ar_file_ov = {}
             if isinstance(_ar_file_ov_raw, dict):
@@ -64,7 +64,7 @@ try:
 
             # Manual lead-in placements for this file (shape id -> [x, y])
             _ar_file_pl = {}
-            for _k, _v in _ar_per_file("placements").items():
+            for _k, _v in _ar_file_pl_raw.items():
                 try:
                     _ar_file_pl[int(_k)] = (float(_v[0]), float(_v[1]))
                 except Exception:
