@@ -278,9 +278,9 @@ QtPlasmaC is a **complete, turnkey plasma-cutting interface** shipped right insi
 
 The **`MAIN`** tab is the screen you use to run the table. The preview and material bar are on the left. The middle holds **`MACHINE`**, **`BUTTONS`**, **`ARC`**, **`CONTROL`**, **`SENSOR`**, **`THC`** and **`JOGGING`**. The wide column on the right holds the G-code listing and the **`DRO`**. The sections below describe every control, in the order you meet them from the top left.
 
-![MAIN Tab in TORCH MODE — torban.ca Dot-Matrix Green Theme, Full-Screen 1920×1080 Layout, with arcrunner_frame_test.ngc Loaded](qtplasmac-ui/v22/arcrunner_main_torch_v22.png)
+![MAIN Tab in TORCH MODE — torban.ca Dot-Matrix Green Theme, Full-Screen 1920×1080 Layout, with arcrunner_frame_test.ngc Loaded](v24-work/crops/main_torch_v24.png)
 
-![MAIN Tab in LASER MODE — LASER MODE Button Lit, BOX FRAME and BAND FRAME Show LASER on the Third Line, and the Cyan Laser Crosshair in the Preview](qtplasmac-ui/v22/arcrunner_main_laser_v22.png)
+![MAIN Tab in LASER MODE — LASER MODE Button Lit, BOX FRAME and BAND FRAME Show LASER on the Third Line, and the Cyan Laser Crosshair in the Preview](v24-work/crops/main_laser_v24.png)
 
 #### 4.1.1 Material Bar, VEL and Material Details
 
@@ -533,7 +533,7 @@ Use the **`CONVERSATIONAL`** tab to knock out simple shop parts right at the 21.
 
 ### 4.5 `SETTINGS` Tab — Live Color Theming, User Buttons & Laser Offsets
 
-![SETTINGS Tab — All 20 USER BUTTON ENTRIES (Including CUT SETUP, G-CODE REF, SPARE) and UTILITIES Column with PLASMA MACHINE Above SET OFFSETS](v24-work/crops/settings_tab_v24.png)
+![SETTINGS Tab — GUI SETTINGS Column, All 20 USER BUTTON ENTRIES (Including CUT SETUP, G-CODE REF, SPARE), and UTILITIES Column with PLASMA MACHINE Above SET OFFSETS](v24-work/crops/settings_full_v24.png)
 
 - **Live `GUI COLORS` Customization:** Tap any color swatch under **`GUI COLORS`** (Foreground/Text, Highlight, LEDs, Background, Background Alt, Frames, E-Stop, Disabled, Preview Background) to re-theme the touchscreen live—no code editing required. *(Advanced button/font tweaks can also be made via Qt `.qss` stylesheets.)*
 - **User Buttons & Peripherals:** The **`USER BUTTON ENTRIES`** list shows all 20 slots with their Name and Code (slots 1–16 and 19–20 hold the 9 paired rows in the `BUTTONS` panel, and slots 17–18 are `GOTO HOME` and `CUT SETUP` in the DRO top bar—Section 4.1.5). You can rename or edit buttons here; they are saved to `<machine>.prefs` `[BUTTONS]`.
