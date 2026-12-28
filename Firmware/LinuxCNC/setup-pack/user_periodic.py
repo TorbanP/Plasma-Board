@@ -431,7 +431,7 @@ try:
     # buttons whenever they have a code, so keep it disabled on every cycle.
     # A disabled button ignores presses, so it does nothing.
     _spare = self.w['button_20']
-    if _spare.isEnabled():
+    if _spare.isEnabled() and _spare.text().strip() in ('', 'SPARE'):
         _spare.setEnabled(False)
     # The BUTTONS frame is a vertical box: title, button grid, then a vertical
     # spacer (verticalSpacer) that soaks up all spare height. Shrink that spacer

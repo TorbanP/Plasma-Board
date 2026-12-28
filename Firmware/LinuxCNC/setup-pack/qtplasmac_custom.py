@@ -680,76 +680,19 @@ except Exception as _ar_job_err:
 # ---- end ArcRunner job time estimate ----
 
 # ---- ArcRunner G-CODE REF and SPARE buttons (slots 19 and 20) ----
-# QtPlasmaC runs this file once at startup, BEFORE it reads the .prefs file and
-# sets up the user buttons. QtPlasmaC also rewrites the .prefs file from its own
-# copy in memory when it closes (and whenever a setting is saved). So if the
-# [BUTTONS] entries for slots 19 and 20 were written while QtPlasmaC was running,
-# closing QtPlasmaC can put the old empty entries back.
-# To make the two new buttons survive that, this block checks the .prefs file
-# here, before QtPlasmaC reads it:
-#   slot 19: if it is empty, set it to G-CODE REF -> %./gcode_reference.py
-#   slot 20: if it is empty, set it to SPARE -> %/bin/true (a no-op command;
-#            user_periodic.py keeps the button disabled)
-# A slot that already has a name or a code is left exactly as it is, so a button
-# chosen later for the SPARE slot is not overwritten.
-# The file is edited line by line so comments and formatting stay the same, and
-# it is replaced in one step (write a temp file, then rename it).
+# QtPlasmaC has already read the .prefs file into self.PREFS when this runs,
+# and sets up the user buttons from that in-memory copy afterwards. So fill in
+# empty slots 19 and 20 through self.PREFS, which also saves them to disk.
+# A slot that already has a name or a code is left alone.
 try:
-    import os as _ar_btn_os
-    _ar_btn_prefs = getattr(self, 'prefsFile', '') or ''
-    if _ar_btn_prefs and _ar_btn_os.path.isfile(_ar_btn_prefs):
-        with open(_ar_btn_prefs, 'r', encoding='utf-8', errors='replace') as _ar_btn_fh:
-            _ar_btn_lines = _ar_btn_fh.read().split('\n')
-        _ar_btn_defaults = {
-            19: ('G-CODE\\REF', '%./gcode_reference.py'),
-            20: ('SPARE', '%/bin/true'),
-        }
-        # Find the [BUTTONS] section.
-        _ar_btn_start = None
-        _ar_btn_end = len(_ar_btn_lines)
-        for _ar_btn_i, _ar_btn_line in enumerate(_ar_btn_lines):
-            _ar_btn_s = _ar_btn_line.strip()
-            if _ar_btn_start is None:
-                if _ar_btn_s.lower() == '[buttons]':
-                    _ar_btn_start = _ar_btn_i
-            elif _ar_btn_s.startswith('['):
-                _ar_btn_end = _ar_btn_i
-                break
-        if _ar_btn_start is not None:
-            def _ar_btn_find(slot, kind, _lines=_ar_btn_lines, _a=_ar_btn_start, _b=_ar_btn_end):
-                for _i in range(_a + 1, _b):
-                    _t = _lines[_i]
-                    if '=' in _t:
-                        _k = _t.split('=', 1)[0].split()
-                        if len(_k) == 2 and _k[0] == str(slot) and _k[1].lower() == kind.lower():
-                            return _i
-                return None
-            _ar_btn_changed = False
-            _ar_btn_insert = []
-            for _ar_btn_slot, (_ar_btn_name, _ar_btn_code) in sorted(_ar_btn_defaults.items()):
-                _ni = _ar_btn_find(_ar_btn_slot, 'Name')
-                _ci = _ar_btn_find(_ar_btn_slot, 'Code')
-                _nv = _ar_btn_lines[_ni].split('=', 1)[1].strip() if _ni is not None else ''
-                _cv = _ar_btn_lines[_ci].split('=', 1)[1].strip() if _ci is not None else ''
-                if _nv or _cv:
-                    continue
-                for _kind, _val, _idx in (('Name', _ar_btn_name, _ni), ('Code', _ar_btn_code, _ci)):
-                    if _idx is not None:
-                        _ar_btn_lines[_idx] = '{} {} = {}'.format(_ar_btn_slot, _kind, _val)
-                    else:
-                        _ar_btn_insert.append('{} {} = {}'.format(_ar_btn_slot, _kind, _val))
-                _ar_btn_changed = True
-            if _ar_btn_insert:
-                # Put missing lines at the end of [BUTTONS], before any blank lines.
-                _pos = _ar_btn_end
-                while _pos - 1 > _ar_btn_start and not _ar_btn_lines[_pos - 1].strip():
-                    _pos -= 1
-                _ar_btn_lines[_pos:_pos] = _ar_btn_insert
-            if _ar_btn_changed:
-                _ar_btn_tmp = _ar_btn_prefs + '.arcrunner-tmp'
-                with open(_ar_btn_tmp, 'w', encoding='utf-8') as _ar_btn_fh:
-                    _ar_btn_fh.write('\n'.join(_ar_btn_lines))
-                _ar_btn_os.replace(_ar_btn_tmp, _ar_btn_prefs)
+    for _ar_btn_slot, _ar_btn_name, _ar_btn_code in (
+            (19, 'G-CODE\\REF', '%./gcode_reference.py'),
+            (20, 'SPARE', '%/bin/true')):
+        _ar_btn_n = self.PREFS.getpref('{} Name'.format(_ar_btn_slot), '', str, 'BUTTONS')
+        _ar_btn_c = self.PREFS.getpref('{} Code'.format(_ar_btn_slot), '', str, 'BUTTONS')
+        if not (_ar_btn_n or '').strip() and not (_ar_btn_c or '').strip():
+            self.PREFS.putpref('{} Name'.format(_ar_btn_slot), _ar_btn_name, str, 'BUTTONS')
+            self.PREFS.putpref('{} Code'.format(_ar_btn_slot), _ar_btn_code, str, 'BUTTONS')
 except Exception:
     pass
 # ---- end ArcRunner G-CODE REF and SPARE buttons ----
