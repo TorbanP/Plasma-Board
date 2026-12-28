@@ -105,9 +105,11 @@ def _read_state(path: str = STATE_PATH) -> dict:
 class CutCanvasWidget(QWidget):
     """Interactive 2D preview of contours, exaggerated torch path, arrows, and leads."""
 
-    def __init__(self, on_flip_callback, parent=None):
+    def __init__(self, on_flip_callback, parent=None, on_place_callback=None):
         super().__init__(parent)
         self._on_flip = on_flip_callback
+        self._on_place = on_place_callback
+        self._mode = "flip"  # "flip" (FLIP SHAPE) | "place" (PLACE LEAD)
         self._result: Optional[kc.FilterResult] = None
         self._hover_id: Optional[int] = None
         self._scale = 1.0
@@ -122,6 +124,34 @@ class CutCanvasWidget(QWidget):
     def set_result(self, result: kc.FilterResult) -> None:
         self._result = result
         self.update()
+
+    def set_mode(self, mode: str) -> None:
+        self._mode = "place" if mode == "place" else "flip"
+        self.setCursor(Qt.CrossCursor if self._mode == "place" else Qt.ArrowCursor)
+        self.update()
+
+    def _place_hit(self, pos: QPointF) -> Optional[Tuple[int, kc.Point]]:
+        """PLACE LEAD: closed shape on/near the touch, plus the touched world point."""
+        if not self._result or self._scale <= 0:
+            return None
+        wpt = self._to_world(pos)
+        closed = [c for c in self._result.contours if c.is_closed]
+        # Nearest outline within 14 px wins (works for holes and outer edges alike)
+        best = None
+        best_d = 14.0 / self._scale
+        for c in closed:
+            d = kc._point_to_poly_dist(wpt, c.points, closed=True)
+            if d < best_d:
+                best_d = d
+                best = c.id
+        if best is None:
+            hits = [c for c in closed if kc.point_in_polygon(wpt, c.points)]
+            if hits:
+                hits.sort(key=lambda c: (-c.depth, abs(kc.signed_area(c.points))))
+                best = hits[0].id
+        if best is None:
+            return None
+        return best, wpt
 
     def _compute_transform(self) -> None:
         if not self._result or not self._result.contours:
@@ -186,17 +216,30 @@ class CutCanvasWidget(QWidget):
         return None
 
     def mouseMoveEvent(self, event):
-        hid = self._hit_test(event.localPos())
+        if self._mode == "place":
+            hit = self._place_hit(event.localPos())
+            hid = hit[0] if hit else None
+        else:
+            hid = self._hit_test(event.localPos())
         if hid != self._hover_id:
             self._hover_id = hid
-            self.setCursor(Qt.PointingHandCursor if hid is not None else Qt.ArrowCursor)
+            if self._mode == "place":
+                self.setCursor(Qt.CrossCursor)
+            else:
+                self.setCursor(Qt.PointingHandCursor if hid is not None else Qt.ArrowCursor)
             self.update()
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.LeftButton:
-            hid = self._hit_test(event.localPos())
-            if hid is not None and self._on_flip:
-                self._on_flip(hid)
+        if event.button() != Qt.LeftButton:
+            return
+        if self._mode == "place":
+            hit = self._place_hit(event.localPos())
+            if hit is not None and self._on_place:
+                self._on_place(hit[0], hit[1])
+            return
+        hid = self._hit_test(event.localPos())
+        if hid is not None and self._on_flip:
+            self._on_flip(hid)
 
     def _exaggerated_offset(self, pts: List[kc.Point], cut_type: str) -> List[kc.Point]:
         """Compute visually readable dashed torch path (~7 px off the outline)."""
@@ -435,12 +478,14 @@ class CutSetupDialog(QDialog):
         materials: List[Tuple[int, str, float, float]],  # (num, name, kerf, speed)
         current_mat_num: int,
         kerf_width: float,
-        lead_in_len: float = 5.0,
+        lead_in_len: Optional[float] = None,
         lead_in_style: str = "arc",
         lead_out_len: float = 0.0,
         lead_out_style: str = "line",
         overrides: Optional[Dict[int, str]] = None,
         parent=None,
+        lead_in_manual: bool = False,
+        placements: Optional[Dict[int, kc.Point]] = None,
     ):
         super().__init__(parent)
         ensure_fonts_loaded()
@@ -454,15 +499,27 @@ class CutSetupDialog(QDialog):
         self._materials = materials or [(0, "Default Material", kerf_width, 0.0)]
         self._selected_mat_num = current_mat_num
         self._kerf_width = float(kerf_width)
-        self._lead_in_len = float(lead_in_len)
+        self._lead_in_manual = bool(lead_in_manual) and lead_in_len is not None
+        self._lead_in_len = float(lead_in_len) if lead_in_len is not None else 5.0
         self._lead_in_style = lead_in_style.lower()
         self._lead_out_len = float(lead_out_len)
         self._lead_out_style = lead_out_style.lower()
         self._overrides: Dict[int, str] = dict(overrides or {})
+        self._placements: Dict[int, kc.Point] = {
+            int(k): (float(v[0]), float(v[1])) for k, v in (placements or {}).items()
+        }
+        self._mode = "flip"
         self._result: Optional[kc.FilterResult] = None
 
         self._apply_style()
         self._build_ui()
+        # Lead-in default: greater of 5 mm and the selected material's thickness,
+        # unless this file already has a manually adjusted lead-in.
+        if self._lead_in_manual:
+            self._lead_in_len = float(lead_in_len)
+        else:
+            self._lead_in_len = self._default_lead_in()
+        self.li_val_lbl.setText(f"{self._lead_in_len:.1f} mm")
         self._recompute()
 
     def _apply_style(self) -> None:
@@ -595,7 +652,7 @@ class CutSetupDialog(QDialog):
 
         left = QVBoxLayout()
         left.setSpacing(6)
-        self.canvas = CutCanvasWidget(self._flip_shape)
+        self.canvas = CutCanvasWidget(self._flip_shape, on_place_callback=self._place_lead)
         self.legend = LegendWidget()
         left.addWidget(self.canvas, 1)
         left.addWidget(self.legend, 0)
@@ -667,9 +724,22 @@ class CutSetupDialog(QDialog):
         sh_title.setObjectName("SectionTitle")
         panel.addWidget(sh_title)
 
-        sh_help = QLabel("Click a shape to switch it\nbetween outside and inside.")
-        sh_help.setStyleSheet(f"color: {C_FG}; font-size: 11pt;")
-        panel.addWidget(sh_help)
+        mode_row = QHBoxLayout()
+        self.flip_mode_btn = QPushButton("FLIP SHAPE")
+        self.place_mode_btn = QPushButton("PLACE LEAD")
+        for b in (self.flip_mode_btn, self.place_mode_btn):
+            b.setFixedHeight(34)
+            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.flip_mode_btn.clicked.connect(lambda: self._set_mode("flip"))
+        self.place_mode_btn.clicked.connect(lambda: self._set_mode("place"))
+        mode_row.addWidget(self.flip_mode_btn)
+        mode_row.addWidget(self.place_mode_btn)
+        panel.addLayout(mode_row)
+
+        self.sh_help = QLabel("")
+        self.sh_help.setStyleSheet(f"color: {C_FG}; font-size: 11pt;")
+        panel.addWidget(self.sh_help)
+        self._refresh_mode_ui()
 
         self.counts_lbl = QLabel("")
         self.counts_lbl.setObjectName("MonoInfo")
@@ -742,6 +812,45 @@ class CutSetupDialog(QDialog):
             b.style().unpolish(b)
             b.style().polish(b)
 
+    def _selected_material_name(self) -> str:
+        return self.mat_combo.currentText()
+
+    def _default_lead_in(self) -> float:
+        return kc.default_lead_in_len(self._selected_material_name())
+
+    def _set_mode(self, mode: str) -> None:
+        self._mode = "place" if mode == "place" else "flip"
+        self.canvas.set_mode(self._mode)
+        self._refresh_mode_ui()
+
+    def _refresh_mode_ui(self) -> None:
+        self._style_toggle_pair(self.flip_mode_btn, self.place_mode_btn, self._mode == "flip")
+        if self._mode == "place":
+            self.sh_help.setText("Touch on or near a closed shape to\nmove its lead-in and lead-out there.")
+        else:
+            self.sh_help.setText("Touch a closed shape to switch it\nbetween outside and inside.")
+
+    def _style_toggle_pair(self, first: QPushButton, second: QPushButton, first_active: bool) -> None:
+        first.setProperty("active", "true" if first_active else "false")
+        second.setProperty("active", "false" if first_active else "true")
+        for b in (first, second):
+            b.style().unpolish(b)
+            b.style().polish(b)
+
+    def _place_lead(self, contour_id: int, world_pt: kc.Point) -> None:
+        if not self._result:
+            return
+        target = next((c for c in self._result.contours if c.id == contour_id and c.is_closed), None)
+        if target is None or target.cut_type == "no_kerf":
+            return
+        plan = next((pl for pl in self._result.plans if pl.contour.id == contour_id), None)
+        if plan is None or len(plan.torch_path) < 2:
+            return
+        # Store the nearest point on the current torch path
+        _, _, q = kc.nearest_point_on_path(plan.torch_path, world_pt)
+        self._placements[contour_id] = (q[0], q[1])
+        self._recompute()
+
     def _refresh_mat_meta(self) -> None:
         data = self.mat_combo.currentData()
         if data:
@@ -758,10 +867,14 @@ class CutSetupDialog(QDialog):
         mnum, mkerf, _ = data
         self._selected_mat_num = mnum
         self._kerf_width = float(mkerf)
+        if not self._lead_in_manual:
+            self._lead_in_len = self._default_lead_in()
+            self.li_val_lbl.setText(f"{self._lead_in_len:.1f} mm")
         self._refresh_mat_meta()
         self._recompute()
 
     def _step_lead_in(self, delta: float) -> None:
+        self._lead_in_manual = True
         self._lead_in_len = max(0.0, min(25.0, round((self._lead_in_len + delta) * 2) / 2.0))
         self.li_val_lbl.setText(f"{self._lead_in_len:.1f} mm")
         self._recompute()
@@ -802,6 +915,7 @@ class CutSetupDialog(QDialog):
             overrides=self._overrides,
             material_name=self.mat_combo.currentText(),
             require_marker=False,
+            placements=self._placements,
         )
         self.canvas.set_result(self._result)
         out_c = sum(1 for c in self._result.contours if c.cut_type == "outside")
@@ -818,10 +932,12 @@ class CutSetupDialog(QDialog):
             "material_name": self.mat_combo.currentText(),
             "kerf_width": self._kerf_width,
             "lead_in_len": self._lead_in_len,
+            "lead_in_manual": self._lead_in_manual,
             "lead_in_style": self._lead_in_style,
             "lead_out_len": self._lead_out_len,
             "lead_out_style": self._lead_out_style,
             "overrides": dict(self._overrides),
+            "placements": {k: [v[0], v[1]] for k, v in self._placements.items()},
         }
 
 
@@ -843,7 +959,14 @@ class KerfController:
 
         self._active_file: Optional[str] = None
         self._overrides_by_file: Dict[str, Dict[int, str]] = {}
+        self._placements_by_file: Dict[str, Dict[int, kc.Point]] = {}
+        # Per-file lead-in the operator set by hand in CUT SETUP (APPLY). Files not
+        # listed use the material rule: greater of 5 mm and material thickness.
+        self._lead_in_by_file: Dict[str, float] = {}
         self._suppress_next_dialog = False
+        self._user_open = False
+        self._internal_reload = False
+        self._prompted_file: Optional[str] = None
         self._dialog_open = False
         self._last_kerf: Optional[float] = None
         self._pending_reload_at: Optional[float] = None
@@ -852,18 +975,17 @@ class KerfController:
         # Load saved lead preferences
         prefs = getattr(self.h, "PREFS", None)
         if prefs is not None:
-            self.lead_in_len = float(prefs.getpref("Lead in length", 5.0, float, self.PREF_SECTION))
             self.lead_in_style = str(prefs.getpref("Lead in style", "arc", str, self.PREF_SECTION))
             self.lead_out_len = float(prefs.getpref("Lead out length", 0.0, float, self.PREF_SECTION))
             self.lead_out_style = str(prefs.getpref("Lead out style", "line", str, self.PREF_SECTION))
         else:
-            self.lead_in_len = 5.0
             self.lead_in_style = "arc"
             self.lead_out_len = 0.0
             self.lead_out_style = "line"
 
         self._sync_state_file()
         self.STATUS.connect("file-loaded", self._on_file_loaded)
+        self._hook_load_paths()
 
     def _live_kerf(self) -> float:
         try:
@@ -912,11 +1034,15 @@ class KerfController:
         state = {
             "kerf_width": kerf,
             "material_name": self._current_material_name(),
-            "lead_in_len": self.lead_in_len,
+            "lead_in_by_file": dict(self._lead_in_by_file),
             "lead_in_style": self.lead_in_style,
             "lead_out_len": self.lead_out_len,
             "lead_out_style": self.lead_out_style,
             "overrides": ov_serialized,
+            "placements": {
+                fpath: {str(k): [float(v[0]), float(v[1])] for k, v in d.items()}
+                for fpath, d in self._placements_by_file.items()
+            },
         }
         try:
             _write_state_atomic(state)
@@ -928,12 +1054,69 @@ class KerfController:
         if prefs is None:
             return
         try:
-            prefs.putpref("Lead in length", self.lead_in_len, float, self.PREF_SECTION)
             prefs.putpref("Lead in style", self.lead_in_style, str, self.PREF_SECTION)
             prefs.putpref("Lead out length", self.lead_out_len, float, self.PREF_SECTION)
             prefs.putpref("Lead out style", self.lead_out_style, str, self.PREF_SECTION)
         except Exception:
             pass
+
+    def _hook_load_paths(self) -> None:
+        """Tell a user file open apart from an internal reload.
+
+        QtPlasmaC reloads the program (ACTION.OPEN_PROGRAM of the same file, which
+        fires file-loaded again) after X0 Y0 (touch_xy_clicked -> touch_off_xy ->
+        file_reload_clicked), WCS changes, cut-type toggles, camera alignment,
+        editor exit, the RELOAD button and our own reloads. All of those go
+        through handler.file_reload_clicked. A user open goes through the file
+        manager (handler.new_load) or the editor's open (handler.new_openReturn).
+        """
+        h = self.h
+        try:
+            orig_reload = h.file_reload_clicked
+
+            def reload_wrapper(*a, _orig=orig_reload, **kw):
+                self._user_open = False
+                self._internal_reload = True
+                try:
+                    return _orig(*a, **kw)
+                finally:
+                    # file-loaded is emitted while the program is opened; if the
+                    # reload did not load anything, drop the flag shortly after.
+                    QTimer.singleShot(3000, self._clear_internal_reload)
+
+            h.file_reload_clicked = reload_wrapper
+        except Exception:
+            pass
+        # The file manager and editor classes were patched (class_patch__) before
+        # qtplasmac_custom.py runs, so wrap the class methods that are actually called.
+        targets = []
+        try:
+            targets.append((type(h.w.filemanager), "load"))
+        except Exception:
+            pass
+        try:
+            targets.append((type(h.w.gcode_editor), "openReturn"))
+        except Exception:
+            pass
+        for cls, name in targets:
+            try:
+                orig = getattr(cls, name)
+                if getattr(orig, "_arcrunner_kerf_wrapped", False):
+                    continue
+
+                def open_wrapper(widget, fname=None, *a, _orig=orig, **kw):
+                    if fname is not None:
+                        self._internal_reload = False
+                        self._user_open = True
+                    return _orig(widget, fname, *a, **kw)
+
+                open_wrapper._arcrunner_kerf_wrapped = True
+                setattr(cls, name, open_wrapper)
+            except Exception:
+                pass
+
+    def _clear_internal_reload(self) -> None:
+        self._internal_reload = False
 
     def _on_file_loaded(self, _obj, _filename) -> None:
         src = getattr(self.ACTION, "prefilter_path", None) or ""
@@ -951,13 +1134,30 @@ class KerfController:
             self._active_file = None
             return
 
-        self._active_file = os.path.abspath(src)
+        path = os.path.abspath(src)
+        prev_active = self._active_file
+        self._active_file = path
         self._last_kerf = self._live_kerf()
+
+        user_open = self._user_open
+        internal = self._internal_reload
+        self._user_open = False
+        self._internal_reload = False
+
         if self._suppress_next_dialog:
             self._suppress_next_dialog = False
             return
-
-        QTimer.singleShot(60, lambda p=self._active_file: self.open_dialog(p))
+        if user_open:
+            show = True
+        elif internal:
+            show = False
+        else:
+            # Unknown origin: only prompt when a different file became active.
+            show = path != self._prompted_file and path != prev_active
+        if not show:
+            return
+        self._prompted_file = path
+        QTimer.singleShot(60, lambda p=path: self.open_dialog(p))
 
     def _is_idle(self) -> bool:
         try:
@@ -996,20 +1196,28 @@ class KerfController:
                 materials=self._material_list(),
                 current_mat_num=self._current_material_num(),
                 kerf_width=self._live_kerf(),
-                lead_in_len=self.lead_in_len,
+                lead_in_len=self._lead_in_by_file.get(path),
+                lead_in_manual=path in self._lead_in_by_file,
                 lead_in_style=self.lead_in_style,
                 lead_out_len=self.lead_out_len,
                 lead_out_style=self.lead_out_style,
                 overrides=self._overrides_by_file.get(path, {}),
+                placements=self._placements_by_file.get(path, {}),
                 parent=self.h.w,
             )
             if dlg.exec_() == QDialog.Accepted:
                 cfg = dlg.get_settings()
-                self.lead_in_len = cfg["lead_in_len"]
+                if cfg.get("lead_in_manual"):
+                    self._lead_in_by_file[path] = float(cfg["lead_in_len"])
+                else:
+                    self._lead_in_by_file.pop(path, None)
                 self.lead_in_style = cfg["lead_in_style"]
                 self.lead_out_len = cfg["lead_out_len"]
                 self.lead_out_style = cfg["lead_out_style"]
                 self._overrides_by_file[path] = cfg["overrides"]
+                self._placements_by_file[path] = {
+                    int(k): (float(v[0]), float(v[1])) for k, v in cfg.get("placements", {}).items()
+                }
                 self._save_prefs()
 
                 # Select chosen material in QtPlasmaC if changed

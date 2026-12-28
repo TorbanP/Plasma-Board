@@ -47,6 +47,13 @@ try:
             _ar_real_in = _ar_os.path.abspath(self.inFile)
             _ar_all_ov = _ar_state.get("overrides", {})
             _ar_file_ov_raw = _ar_all_ov.get(_ar_real_in, {}) if isinstance(_ar_all_ov, dict) else {}
+            def _ar_per_file(key):
+                table = _ar_state.get(key, {})
+                if not isinstance(table, dict):
+                    return {}
+                val = table.get(_ar_real_in)
+                return val if isinstance(val, dict) else {}
+
             _ar_file_ov = {}
             if isinstance(_ar_file_ov_raw, dict):
                 for _k, _v in _ar_file_ov_raw.items():
@@ -55,16 +62,39 @@ try:
                     except Exception:
                         pass
 
+            # Manual lead-in placements for this file (shape id -> [x, y])
+            _ar_file_pl = {}
+            for _k, _v in _ar_per_file("placements").items():
+                try:
+                    _ar_file_pl[int(_k)] = (float(_v[0]), float(_v[1]))
+                except Exception:
+                    pass
+
+            # Lead-in length: the operator's manual value for this file if one was
+            # applied, otherwise the greater of 5 mm and the material thickness
+            # (thickness is read from the material name; the material table has no
+            # thickness field).
+            _ar_manual = _ar_state.get("lead_in_by_file", {})
+            _ar_lead_in = None
+            if isinstance(_ar_manual, dict) and _ar_real_in in _ar_manual:
+                try:
+                    _ar_lead_in = float(_ar_manual[_ar_real_in])
+                except Exception:
+                    _ar_lead_in = None
+            if _ar_lead_in is None:
+                _ar_lead_in = _ar_kc.default_lead_in_len(str(_ar_state.get("material_name", "")))
+
             _ar_res = _ar_kc.process_gcode(
                 _ar_raw,
                 kerf_width=float(_ar_kerf),
-                lead_in_len=float(_ar_state.get("lead_in_len", 5.0)),
+                lead_in_len=float(_ar_lead_in),
                 lead_in_style=str(_ar_state.get("lead_in_style", "arc")),
                 lead_out_len=float(_ar_state.get("lead_out_len", 0.0)),
                 lead_out_style=str(_ar_state.get("lead_out_style", "line")),
                 overrides=_ar_file_ov,
                 material_name=str(_ar_state.get("material_name", "")),
                 require_marker=True,
+                placements=_ar_file_pl,
             )
 
             _ar_out_file = _ar_os.path.join(self.tmpPath, "arcrunner_kerf_filtered.ngc")

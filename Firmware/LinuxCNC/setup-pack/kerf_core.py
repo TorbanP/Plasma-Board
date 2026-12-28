@@ -231,6 +231,62 @@ def _segment_crosses_poly(s1: Point, s2: Point, poly: Sequence[Point],
 # LightBurn G-code parser
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# Material thickness -> default lead-in length
+# ---------------------------------------------------------------------------
+
+MIN_LEAD_IN_MM = 5.0
+INCH_MM = 25.4
+
+_MM_RE = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?|\.\d+)\s*mm\b", re.IGNORECASE)
+# inches: 1/2", 1 1/2", 1-1/2", 0.125", 3/16 in, 1/4 inch
+_IN_RE = re.compile(
+    r"(?<![\d.])(?:(\d+)\s*[-\s]\s*)?(\d+)\s*/\s*(\d+)\s*(?:\"|''|in\b|inch(?:es)?\b)"
+    r"|(?<![\d./])(\d+(?:\.\d+)?|\.\d+)\s*(?:\"|''|in\b|inch(?:es)?\b)",
+    re.IGNORECASE,
+)
+
+
+def parse_material_thickness_mm(name: str) -> Optional[float]:
+    """Thickness in mm from a QtPlasmaC material name, or None if not found.
+
+    Prefers a millimetre value ("1.5mm", "2mm"); otherwise reads inches,
+    including fractions ("3/16\"", "1 1/2\"", "0.125 in").
+    """
+    if not name:
+        return None
+    m = _MM_RE.search(name)
+    if m:
+        try:
+            v = float(m.group(1))
+            if v > 0:
+                return v
+        except ValueError:
+            pass
+    for m in _IN_RE.finditer(name):
+        try:
+            if m.group(2) is not None:
+                den = float(m.group(3))
+                if den == 0:
+                    continue
+                v = (float(m.group(1)) if m.group(1) else 0.0) + float(m.group(2)) / den
+            else:
+                v = float(m.group(4))
+        except (TypeError, ValueError):
+            continue
+        if v > 0:
+            return v * INCH_MM
+    return None
+
+
+def default_lead_in_len(material_name: str) -> float:
+    """Default lead-in length: the greater of 5 mm and the material thickness."""
+    t = parse_material_thickness_mm(material_name or "")
+    if t is None:
+        return MIN_LEAD_IN_MM
+    return max(MIN_LEAD_IN_MM, round(t, 3))
+
+
 def has_marker(text: str) -> bool:
     """Return True if the file looks like a LightBurn export.
 
@@ -1123,10 +1179,91 @@ def _corner_turn(path: List[Point], seg_idx: int, entry: Point, reach: float) ->
     return total
 
 
-def place_leads(path: List[Point], cut_type: str,
-                other_polys: List[Tuple[List[Point], bool]],
+def nearest_point_on_path(path: List[Point], pt: Point) -> Tuple[int, float, Point]:
+    """Nearest point on a closed polyline: (segment index, fraction, point)."""
+    n = len(path)
+    best = (0, 0.0, path[0])
+    best_d = float("inf")
+    for i in range(n):
+        a = path[i]
+        b = path[(i + 1) % n]
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        l2 = dx * dx + dy * dy
+        if l2 <= 1e-18:
+            continue
+        f = max(0.0, min(1.0, ((pt[0] - a[0]) * dx + (pt[1] - a[1]) * dy) / l2))
+        q = (a[0] + f * dx, a[1] + f * dy)
+        d = _dist(pt, q)
+        if d < best_d:
+            best_d = d
+            best = (i, f, q)
+    return best
+
+
+def _place_leads_at(path: List[Point], cut_type: str,
+                    other_polys: List[Tuple[List[Point], bool]],
+                    lead_in_len: float, lead_in_style: str,
+                    lead_out_len: float, lead_out_style: str,
+                    entry_pt: Point) -> Tuple[List[Point], LeadMove, LeadMove]:
+    """Manual placement: entry at the point of the torch path nearest entry_pt.
+
+    The entry stays where the operator put it; the leads are only shortened
+    (never moved) when they do not fit on the scrap side.
+    """
+    n = len(path)
+    seg_idx, frac, entry = nearest_point_on_path(path, entry_pt)
+    a = path[seg_idx]
+    b = path[(seg_idx + 1) % n]
+    L = _dist(a, b)
+    if L <= 1e-9:
+        tx, ty = 1.0, 0.0
+    else:
+        tx, ty = (b[0] - a[0]) / L, (b[1] - a[1]) / L
+    tang = (tx, ty)
+    norm = (-ty, tx)  # left of travel = scrap side (same convention as _sample_candidates)
+
+    own = _PolyIndex(_simplify_for_clearance(path, True), True)
+    others = [_PolyIndex(_simplify_for_clearance(op, oc), oc) for op, oc in other_polys if len(op) >= 2]
+
+    li = LeadMove(kind="none", start=entry, end=entry, length=0.0,
+                  shortened=lead_in_len > 1e-6, preview_pts=[entry])
+    if lead_in_len > 1e-6:
+        for sc in (1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1):
+            Ln = lead_in_len * sc
+            if sc < 1.0 and Ln < 0.5:
+                break
+            cand = _build_lead_in(entry, tang, norm, Ln, lead_in_style, shortened=(sc < 1.0))
+            ok, _ = _lead_clearance(cand, own, cut_type, others, own_path=path)
+            if ok:
+                li = cand
+                break
+
+    lo = LeadMove(kind="none", start=entry, end=entry, length=0.0, preview_pts=[entry])
+    if lead_out_len > 1e-6:
+        for sc in (1.0, 0.8, 0.6, 0.4, 0.2):
+            Ln = lead_out_len * sc
+            if sc < 1.0 and Ln < 0.5:
+                break
+            cand = _build_lead_out(entry, tang, norm, Ln, lead_out_style, shortened=(sc < 1.0))
+            check = LeadMove(kind=cand.kind, start=cand.end, end=cand.start,
+                             center=cand.center, radius=cand.radius, length=cand.length,
+                             preview_pts=list(reversed(cand.preview_pts)))
+            ok, _ = _lead_clearance(check, own, cut_type, others, own_path=path)
+            if ok:
+                lo = cand
+                break
+
+    rotated = _rotate_path_to_entry(path, seg_idx, frac, entry)
+    return rotated, li, lo
+
+
+def place_leads(path: List[Point], cut_type: str, other_polys: List[Tuple[List[Point], bool]],
                 lead_in_len: float, lead_in_style: str,
-                lead_out_len: float, lead_out_style: str) -> Tuple[List[Point], LeadMove, LeadMove]:
+                lead_out_len: float, lead_out_style: str,
+                entry_pt: Optional[Point] = None) -> Tuple[List[Point], LeadMove, LeadMove]:
+    if entry_pt is not None and len(path) >= 2:
+        return _place_leads_at(path, cut_type, other_polys, lead_in_len, lead_in_style,
+                               lead_out_len, lead_out_style, entry_pt)
     """Pick optimal entry point on path, shorten lead-in/out if needed, and rotate path."""
     cands = _sample_candidates(path)
     if not cands:
@@ -1298,6 +1435,7 @@ def process_gcode(
     overrides: Optional[Dict[int, str]] = None,
     material_name: str = "",
     require_marker: bool = True,
+    placements: Optional[Dict[int, Point]] = None,
 ) -> FilterResult:
     """Process a LightBurn G-code string. Files that are not LightBurn exports pass through unchanged."""
     marked = has_marker(text)
@@ -1361,6 +1499,7 @@ def process_gcode(
             lead_in_style=lead_in_style.lower(),
             lead_out_len=float(lead_out_len),
             lead_out_style=lead_out_style.lower(),
+            entry_pt=(placements or {}).get(c.id),
         )
         if li.shortened:
             if li.kind == "none":
