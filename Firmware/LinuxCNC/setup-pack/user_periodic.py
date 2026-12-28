@@ -293,7 +293,7 @@ try:
             _cam = self.w['camera']
             _ub = QPushButton(_cam.parentWidget())
             _ub.setObjectName('arcrunner_units_btn')
-            _ub.setText('UNITS MM')
+            _ub.setText('UNITS\nMM')
             _h = _cam.height() if _cam.height() >= 30 else 40
             _ub.setFixedHeight(_h)
             _ub.setMinimumWidth(112)
@@ -331,7 +331,7 @@ try:
                     break
         except Exception:
             pass
-        _want = 'UNITS INCH' if _inch else 'UNITS MM'
+        _want = 'UNITS\nINCH' if _inch else 'UNITS\nMM'
         if _ub.text() != _want:
             _ub.setText(_want)
         if getattr(self, '_arcrunner_units_inch_shown', None) != _inch:
@@ -359,6 +359,20 @@ try:
 except Exception:
     pass
 # ---- end ArcRunner UNITS MM / UNITS INCH button in the DRO top bar ----
+
+# ---- ArcRunner wider axis zero menu ----
+# The stock stylesheet fixes menu items at 68 px wide, which clips
+# "Divide By 2" and "Set To Last" in the 0 menu beside each axis.
+try:
+    if not getattr(self, '_arcrunner_axis_menu_wide', False):
+        for _ax in ('touch_x', 'touch_y', 'touch_z', 'touch_a', 'touch_b'):
+            _menu = self.w[_ax].menu()
+            if _menu is not None:
+                _menu.setStyleSheet('QMenu::item { width: 130px; padding: 8px 10px 8px 10px; }')
+        self._arcrunner_axis_menu_wide = True
+except Exception:
+    pass
+# ---- end ArcRunner wider axis zero menu ----
 
 # ---- ArcRunner taller BUTTONS panel (8 rows of 2 below EDIT / MDI) ----
 # QtPlasmaC runs user_periodic.py about every 100 ms, inside the screen.
