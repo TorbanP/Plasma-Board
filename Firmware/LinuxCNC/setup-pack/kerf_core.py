@@ -5,8 +5,12 @@ Uses Shapely (GEOS) for polygon offsetting when installed, and falls back to
 a built-in pure-Python miter/arc offsetter with self-intersection pruning so
 the filter has zero required third-party dependencies.
 
-Opt-in marker (put in LightBurn's User Start Script):
-    ;ARCRUNNER KERF
+Detection: a file is treated as a LightBurn export when one of the first
+lines near the top is a comment that starts with the word LightBurn, for
+example ";LightBurn 1.7.08". The LightBurn version number is not checked, and
+";" or "(" comments and extra spacing are accepted. No extra marker is needed.
+The filtered output starts with ";ArcRunner kerf and speed filter", so it is
+not detected again.
 """
 
 from __future__ import annotations
@@ -27,8 +31,9 @@ except Exception:
     _ShapelyMultiPolygon = None
     HAS_SHAPELY = False
 
-MARKER = ";ARCRUNNER KERF"
-MARKER_RE = re.compile(r"^\s*[;(]\s*ARCRUNNER\s+KERF\b", re.IGNORECASE)
+# Comment line near the top whose comment text starts with "LightBurn".
+LIGHTBURN_HEADER_RE = re.compile(r"^\s*(?:;|\()\s*lightburn\b", re.IGNORECASE)
+LIGHTBURN_HEADER_LINES = 20
 TOKEN_RE = re.compile(r"([A-Za-z])\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+))")
 
 Point = Tuple[float, float]
@@ -227,9 +232,17 @@ def _segment_crosses_poly(s1: Point, s2: Point, poly: Sequence[Point],
 # ---------------------------------------------------------------------------
 
 def has_marker(text: str) -> bool:
-    """Return True if the G-code file contains the opt-in ArcRunner kerf marker."""
-    for line in text.splitlines()[:120]:
-        if MARKER_RE.match(line):
+    """Return True if the file looks like a LightBurn export.
+
+    Looks only near the top of the file for a comment line that starts with
+    the word "LightBurn" (any version), e.g. ";LightBurn 1.7.08",
+    "; lightburn 2.0.01" or "(LightBurn ...)". The name is kept for the
+    existing callers in custom_filter.py and kerf_review.py.
+    """
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    for line in text.splitlines()[:LIGHTBURN_HEADER_LINES]:
+        if LIGHTBURN_HEADER_RE.match(line):
             return True
     return False
 
@@ -1286,7 +1299,7 @@ def process_gcode(
     material_name: str = "",
     require_marker: bool = True,
 ) -> FilterResult:
-    """Process a LightBurn G-code string. Unmarked files pass through unchanged."""
+    """Process a LightBurn G-code string. Files that are not LightBurn exports pass through unchanged."""
     marked = has_marker(text)
     if require_marker and not marked:
         return FilterResult(

@@ -2,7 +2,7 @@
 
 Provides:
   - CutSetupDialog: PyQt5 review window matching the ArcRunner theme & mockup
-  - KerfController: integrates with QtPlasmaC (auto-open on marked file load,
+  - KerfController: integrates with QtPlasmaC (auto-open when a LightBurn file is loaded,
     reopen via CUT SETUP button, live kerf/material auto-reload while idle,
     persistent lead preferences, shared state JSON for custom_filter.py).
 """
@@ -973,7 +973,7 @@ class KerfController:
         path = filepath or self._active_file
         if not path or not os.path.isfile(path):
             try:
-                self.STATUS.emit("update-machine-log", "Cut Setup: no marked LightBurn file loaded.", "TIME")
+                self.STATUS.emit("update-machine-log", "Cut Setup: no LightBurn file loaded.", "TIME")
             except Exception:
                 pass
             return

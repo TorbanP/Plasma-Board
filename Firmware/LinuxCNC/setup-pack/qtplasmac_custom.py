@@ -638,7 +638,8 @@ except Exception as _ar_tip_err:
 
 # ---- ArcRunner LightBurn kerf and speed filter (Cut Setup) ----
 # Loads KerfController from kerf_review.py. Opens the CUT SETUP dialog when a
-# marked LightBurn file (;ARCRUNNER KERF) is loaded, syncs live kerf width and
+# LightBurn file (a comment near the top starting with "LightBurn") is loaded,
+# syncs live kerf width and
 # lead preferences to /tmp/qtplasmac/arcrunner_kerf_state.json for custom_filter.py,
 # and auto-reloads when material or kerf width changes while idle.
 # user_periodic.py calls self.arcrunnerKerf.tick() every ~100 ms.

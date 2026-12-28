@@ -3,9 +3,10 @@
 # QtPlasmaC's qtplasmac_gcode.py exec()s this file inside Filter.__init__()
 # immediately before self.process_file().
 #
-# Opt-in only: if the input file does not contain the ";ARCRUNNER KERF" marker
-# comment, this hook returns immediately and qtplasmac_gcode processes the file
-# completely unchanged.
+# Only LightBurn exports are filtered: a file is a LightBurn export when a
+# comment line near the top starts with the word "LightBurn" (any version),
+# e.g. ";LightBurn 1.7.08". Any other file makes this hook return immediately
+# and qtplasmac_gcode processes it completely unchanged.
 
 import json as _ar_json
 import os as _ar_os
