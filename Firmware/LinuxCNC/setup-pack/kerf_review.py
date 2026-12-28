@@ -1218,6 +1218,12 @@ class KerfController:
     def open_dialog(self, filepath: Optional[str] = None) -> None:
         if self._dialog_open:
             return
+        if filepath is None and not self._is_idle():
+            try:
+                self.STATUS.emit("update-machine-log", "Cut Setup: stop the job before changing cut settings.", "TIME")
+            except Exception:
+                pass
+            return
         path = filepath or self._active_file
         if not path or not os.path.isfile(path):
             try:
@@ -1253,7 +1259,7 @@ class KerfController:
                 placements=self._placements_by_file.get(path, {}),
                 parent=self.h.w,
             )
-            if dlg.exec_() == QDialog.Accepted:
+            if dlg.exec_() == QDialog.Accepted and self._is_idle():
                 cfg = dlg.get_settings()
                 if cfg.get("lead_in_manual"):
                     self._lead_in_by_file[path] = float(cfg["lead_in_len"])
@@ -1296,6 +1302,16 @@ class KerfController:
                 if "cut_setup.py" in (code or ""):
                     btn.pressed.connect(self.open_dialog)
                     self._btn_hooked = True
+            except Exception:
+                pass
+
+        # CUT SETUP is only available while the machine is idle, like OPEN and RELOAD.
+        if self._btn_hooked:
+            try:
+                btn = self.h.w["button_18"]
+                ok = self._is_idle() and bool(self.h.w.file_open.isEnabled())
+                if btn.isEnabled() != ok:
+                    btn.setEnabled(ok)
             except Exception:
                 pass
 
