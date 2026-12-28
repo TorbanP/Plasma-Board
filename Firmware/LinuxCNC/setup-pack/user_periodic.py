@@ -344,7 +344,8 @@ try:
             except Exception:
                 pass
         try:
-            _en = bool(self.w['button_11'].isEnabled())
+            # Units switch through an MDI command, so only allow it while the machine is on and idle.
+            _en = bool(STATUS.is_on_and_idle())
             if _ub.isEnabled() != _en:
                 _ub.setEnabled(_en)
         except Exception:
