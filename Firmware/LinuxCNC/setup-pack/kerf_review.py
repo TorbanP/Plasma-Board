@@ -972,6 +972,10 @@ class KerfController:
         self._last_kerf: Optional[float] = None
         self._pending_reload_at: Optional[float] = None
         self._btn_hooked = False
+        # Reload bookkeeping: open_filter_program is asynchronous, so a reload we
+        # started finishes later. _reload_started_at is when we asked for it.
+        self._reload_started_at: Optional[float] = None
+        self._reload_when_idle = False
 
         # Load saved lead preferences
         prefs = getattr(self.h, "PREFS", None)
@@ -1061,6 +1065,18 @@ class KerfController:
         except Exception:
             pass
 
+    def _reload_program(self, suppress_dialog: bool) -> None:
+        """Reload the loaded program through QtPlasmaC without reopening CUT SETUP."""
+        if suppress_dialog:
+            self._suppress_next_dialog = True
+        self._reload_started_at = time.monotonic()
+        try:
+            self.h.file_reload_clicked()
+        except Exception:
+            self._reload_started_at = None
+            if suppress_dialog:
+                self._suppress_next_dialog = False
+
     def _hook_load_paths(self) -> None:
         """Tell a user file open apart from an internal reload.
 
@@ -1111,6 +1127,9 @@ class KerfController:
                     if fname is not None:
                         self._internal_reload = False
                         self._user_open = True
+                        # A deliberate open always gets CUT SETUP, even if an
+                        # earlier reload of ours never finished.
+                        self._suppress_next_dialog = False
                     return _orig(widget, fname, *a, **kw)
 
                 open_wrapper._arcrunner_kerf_wrapped = True
@@ -1121,6 +1140,7 @@ class KerfController:
                         if fname is not None:
                             self._internal_reload = False
                             self._user_open = True
+                            self._suppress_next_dialog = False
                         return _orig(fname, *a, **kw)
 
                     bound_wrapper._arcrunner_kerf_wrapped = True
@@ -1131,22 +1151,34 @@ class KerfController:
                 pass
 
     def _clear_internal_reload(self) -> None:
+        # Only drop the flag if the reload we marked has already reported back;
+        # a slow filter program may still be running.
+        if self._reload_started_at is None:
+            self._internal_reload = False
+
+    def _clear_load_flags(self) -> None:
+        self._user_open = False
         self._internal_reload = False
+        self._suppress_next_dialog = False
 
     def _on_file_loaded(self, _obj, _filename) -> None:
         src = getattr(self.ACTION, "prefilter_path", None) or ""
+        self._reload_started_at = None
         if not src or not os.path.isfile(src):
             self._active_file = None
+            self._clear_load_flags()
             return
         try:
             with open(src, "r", encoding="utf-8", errors="replace") as fh:
                 raw = fh.read()
         except Exception:
             self._active_file = None
+            self._clear_load_flags()
             return
 
         if not kc.has_marker(raw):
             self._active_file = None
+            self._clear_load_flags()
             return
 
         path = os.path.abspath(src)
@@ -1159,11 +1191,12 @@ class KerfController:
         self._user_open = False
         self._internal_reload = False
 
-        if self._suppress_next_dialog:
+        if user_open:
+            self._suppress_next_dialog = False
+            show = True
+        elif self._suppress_next_dialog:
             self._suppress_next_dialog = False
             return
-        if user_open:
-            show = True
         elif internal:
             show = False
         else:
@@ -1247,12 +1280,9 @@ class KerfController:
                         pass
 
                 self._sync_state_file()
-                self._suppress_next_dialog = True
                 self._pending_reload_at = None
-                try:
-                    self.h.file_reload_clicked()
-                except Exception:
-                    self._suppress_next_dialog = False
+                self._reload_when_idle = False
+                self._reload_program(suppress_dialog=True)
         finally:
             self._dialog_open = False
 
@@ -1272,18 +1302,37 @@ class KerfController:
         # 2. Keep state file synced & auto-reload when kerf/material changes while idle
         if self._dialog_open:
             return
+        now = time.monotonic()
+        # A reload that never produced a file-loaded (editor close cancelled, file
+        # missing, filter program failed) must not leave its flags behind for a
+        # later load. The filter itself can take a while, so allow 60 s.
+        if self._reload_started_at is not None and now - self._reload_started_at > 60.0:
+            self._reload_started_at = None
+            self._internal_reload = False
+            self._suppress_next_dialog = False
         kerf = self._live_kerf()
         if self._last_kerf is None or abs(kerf - self._last_kerf) > 1e-4:
             self._sync_state_file()
-            if self._active_file and self._is_idle():
-                self._pending_reload_at = time.monotonic() + 0.35
+            if self._active_file:
+                if self._is_idle():
+                    self._pending_reload_at = now + 0.35
+                else:
+                    # Cutting or paused: reload once the machine is idle again.
+                    self._reload_when_idle = True
 
-        if self._pending_reload_at is not None and time.monotonic() >= self._pending_reload_at:
+        if self._reload_when_idle and self._pending_reload_at is None and self._active_file and self._is_idle():
+            self._reload_when_idle = False
+            self._pending_reload_at = now + 0.35
+
+        if self._pending_reload_at is not None and now >= self._pending_reload_at:
+            if not self._active_file:
+                self._pending_reload_at = None
+                return
+            if not self._is_idle():
+                # Keep the request until the machine is idle.
+                self._pending_reload_at = None
+                self._reload_when_idle = True
+                return
             self._pending_reload_at = None
-            if self._active_file and self._is_idle():
-                self._sync_state_file()
-                self._suppress_next_dialog = True
-                try:
-                    self.h.file_reload_clicked()
-                except Exception:
-                    self._suppress_next_dialog = False
+            self._sync_state_file()
+            self._reload_program(suppress_dialog=True)
