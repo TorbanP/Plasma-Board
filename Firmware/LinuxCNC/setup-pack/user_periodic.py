@@ -811,6 +811,14 @@ except Exception:
     pass
 # ---- end ArcRunner tip-change reset prompts ----
 
+# ---- ArcRunner job time estimate ----
+try:
+    if getattr(self, 'arcrunnerJobEstimate', None) is not None:
+        self.arcrunnerJobEstimate.tick()
+except Exception:
+    pass
+# ---- end ArcRunner job time estimate ----
+
 # ---- ArcRunner CUT SETUP button (slot 18) in the DRO top bar ----
 try:
     _cs = self.w['button_18']

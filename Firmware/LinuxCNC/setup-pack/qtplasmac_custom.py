@@ -658,3 +658,23 @@ except Exception as _ar_kerf_err:
     except Exception:
         pass
 # ---- end ArcRunner LightBurn kerf and speed filter ----
+
+# ---- ArcRunner job time estimate ----
+# Loads JobEstimateController from job_estimate.py. Shows "JOB elapsed/total"
+# with a small progress bar in the bottom status bar, right after the TIP
+# readout. user_periodic.py calls self.arcrunnerJobEstimate.tick() every ~100 ms.
+try:
+    import os as _ar_job_os
+    import sys as _ar_job_sys
+    _ar_job_dir = getattr(self.PATHS, 'CONFIGPATH', '') or _ar_job_os.getcwd()
+    if _ar_job_dir and _ar_job_dir not in _ar_job_sys.path:
+        _ar_job_sys.path.insert(0, _ar_job_dir)
+    import job_estimate as _ar_job_mod
+    self.arcrunnerJobEstimate = _ar_job_mod.JobEstimateController(self, hal, STATUS, linuxcnc)
+except Exception as _ar_job_err:
+    self.arcrunnerJobEstimate = None
+    try:
+        STATUS.emit('update-machine-log', 'Job time estimate init error: {}'.format(_ar_job_err), 'TIME')
+    except Exception:
+        pass
+# ---- end ArcRunner job time estimate ----
