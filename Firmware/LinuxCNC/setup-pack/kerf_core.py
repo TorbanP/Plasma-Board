@@ -34,6 +34,36 @@ except Exception:
 # Comment line near the top whose comment text starts with "LightBurn".
 LIGHTBURN_HEADER_RE = re.compile(r"^\s*(?:;|\()\s*lightburn\b", re.IGNORECASE)
 LIGHTBURN_HEADER_LINES = 20
+# Named LightBurn layers (the ";Layer NAME" comment, i.e. the editable name in
+# LightBurn's # column) that are not normal cuts. Names are matched
+# case-insensitively after trimming. Any other layer name is a normal cut.
+# To support a future MARK layer, add "MARK": "mark" here and handle that role.
+LAYER_ROLES: Dict[str, str] = {
+    "DIMPLE": "dimple",
+}
+LAYER_COMMENT_RE = re.compile(r"^\s*(?:;|\()\s*layer\b[ \t:]*(.*?)\s*\)?\s*$", re.IGNORECASE)
+
+# QtPlasmaC spotting (dimple) block, per the QtPlasmaC manual.
+SPOT_MOVE = "0.000001"
+SPOT_FEED = "99999"
+CUT_FEED_WORD = "F#<_hal[plasmac.cut-feed-rate]>"
+
+
+def layer_role(name: str) -> str:
+    """Role for a LightBurn layer name: 'cut' unless listed in LAYER_ROLES."""
+    return LAYER_ROLES.get((name or "").strip().upper(), "cut")
+
+
+def is_dimple(c: "Contour") -> bool:
+    return getattr(c, "role", "cut") == "dimple"
+
+
+def dimple_center(c: "Contour") -> Point:
+    """Centre of the shape's bounding box."""
+    x0, y0, x1, y1 = _bbox(c.points)
+    return ((x0 + x1) * 0.5, (y0 + y1) * 0.5)
+
+
 TOKEN_RE = re.compile(r"([A-Za-z])\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+))")
 
 Point = Tuple[float, float]
@@ -51,6 +81,8 @@ class Contour:
     has_overlap: bool = False
     too_small: bool = False
     enclosing_ids: List[int] = field(default_factory=list)
+    layer: str = ""               # LightBurn layer name in effect when the shape started
+    role: str = "cut"             # "cut" | role from LAYER_ROLES (e.g. "dimple")
 
 
 @dataclass
@@ -344,6 +376,8 @@ def parse_lightburn_gcode(text: str, close_tol: float = 0.15) -> List[Contour]:
     torch_on = False
     cur_pts: List[Point] = []
     cut_idx = 0
+    cur_layer = ""
+    cut_layer = ""
 
     def finish_cut():
         nonlocal cur_pts, cut_idx
@@ -360,11 +394,19 @@ def parse_lightburn_gcode(text: str, close_tol: float = 0.15) -> List[Contour]:
                         orig_index=cut_idx,
                         points=pts,
                         is_closed=is_closed,
+                        layer=cut_layer,
+                        role=layer_role(cut_layer),
                     ))
                     cut_idx += 1
         cur_pts = []
 
     for raw_line in text.splitlines():
+        lm = LAYER_COMMENT_RE.match(raw_line)
+        if lm:
+            # ";Layer NAME" appears once, before the M3 of the layer's first shape,
+            # and stays in effect until the next ";Layer" comment.
+            cur_layer = lm.group(1).strip()
+            continue
         code = _strip_comment(raw_line)
         if not code:
             continue
@@ -386,6 +428,7 @@ def parse_lightburn_gcode(text: str, close_tol: float = 0.15) -> List[Contour]:
             if not torch_on:
                 torch_on = True
                 cur_pts = [(x, y)]
+                cut_layer = cur_layer
             # Ignore duplicate M3 while torch is already on
             continue
 
@@ -433,7 +476,7 @@ def shape_numbers(contours: List[Contour]) -> Dict[int, int]:
     nums: Dict[int, int] = {}
     k = 0
     for c in sorted(contours, key=lambda c: c.orig_index):
-        if c.is_closed:
+        if c.is_closed and not is_dimple(c):
             k += 1
             nums[c.id] = k
     return nums
@@ -445,6 +488,18 @@ def analyze_contours(contours: List[Contour],
     warnings: List[str] = []
     nums = shape_numbers(contours)
     overrides = overrides or {}
+    dimples = [c for c in contours if is_dimple(c)]
+    for c in dimples:
+        # Dimples never take part in nesting, overlap or inside/outside decisions,
+        # and a saved flip override cannot change them.
+        c.depth = 0
+        c.has_overlap = False
+        c.too_small = False
+        c.enclosing_ids = []
+        c.default_type = "dimple"
+        c.cut_type = "dimple"
+    if dimples:
+        contours = [c for c in contours if not is_dimple(c)]
     closed = [c for c in contours if c.is_closed]
 
     # Reset derived fields
@@ -1370,7 +1425,9 @@ def _emit_lead_gcode(lines: List[str], lead: LeadMove, with_feed: bool) -> None:
 def generate_gcode(plans: List[CutPlan], kerf_width: float,
                    lead_in_len: float, lead_in_style: str,
                    lead_out_len: float, lead_out_style: str,
-                   material_name: str = "") -> str:
+                   material_name: str = "",
+                   dimples: Optional[List[Contour]] = None) -> str:
+    dimples = dimples or []
     lines: List[str] = [
         ";ArcRunner kerf and speed filter",
         f";Kerf: {kerf_width:.2f} mm | Lead-in: {lead_in_len:.1f} mm ({lead_in_style}) | Lead-out: {lead_out_len:.1f} mm ({lead_out_style})",
@@ -1385,6 +1442,21 @@ def generate_gcode(plans: List[CutPlan], kerf_width: float,
     ])
 
     nums = shape_numbers([pl.contour for pl in plans])
+
+    # DIMPLE layer: all spots first, before any cutting, so the sheet is still intact.
+    if dimples:
+        for n, c in enumerate(sorted(dimples, key=lambda c: c.orig_index), 1):
+            cx, cy = dimple_center(c)
+            lines.append(f";Dimple {n} (layer {c.layer.strip() or 'DIMPLE'})")
+            lines.append(f"G0 X{_fmt(cx)} Y{_fmt(cy)}")
+            lines.append("M3 $2 S1")
+            lines.append("G91")
+            lines.append(f"G1 X{SPOT_MOVE} F{SPOT_FEED}")
+            lines.append("G90")
+            lines.append("M5 $2")
+            lines.append(CUT_FEED_WORD)
+            lines.append("")
+
     for plan in plans:
         c = plan.contour
         if not plan.torch_path:
@@ -1455,7 +1527,9 @@ def process_gcode(
 
     contours = parse_lightburn_gcode(text)
     warnings = analyze_contours(contours, overrides=overrides)
-    ordered = order_contours(contours)
+    dimples = [c for c in contours if is_dimple(c)]
+    cut_contours = [c for c in contours if not is_dimple(c)]
+    ordered = order_contours(cut_contours)
     nums = shape_numbers(contours)
 
     half_kerf = max(0.0, float(kerf_width)) * 0.5
@@ -1491,7 +1565,7 @@ def process_gcode(
 
         # Collect all other contours (original geometry) for clearance checking
         other_polys: List[Tuple[List[Point], bool]] = [
-            (oc.points, oc.is_closed) for oc in contours if oc.id != c.id
+            (oc.points, oc.is_closed) for oc in cut_contours if oc.id != c.id
         ]
         rotated, li, lo = place_leads(
             path, c.cut_type, other_polys,
@@ -1523,6 +1597,7 @@ def process_gcode(
         lead_out_len=lead_out_len,
         lead_out_style=lead_out_style,
         material_name=material_name,
+        dimples=dimples,
     )
 
     return FilterResult(

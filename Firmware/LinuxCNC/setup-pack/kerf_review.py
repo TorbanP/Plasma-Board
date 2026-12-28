@@ -59,6 +59,7 @@ C_NK = "#ff4fd8"
 C_AMB = "#ffc23d"
 C_RED = "#ff4d4d"
 C_METAL = "#1b2b20"
+C_DIMPLE = "#f5f5f5"   # dimple (spotting) markers
 
 _FONTS_LOADED = False
 
@@ -136,7 +137,7 @@ class CutCanvasWidget(QWidget):
         if not self._result or self._scale <= 0:
             return None
         wpt = self._to_world(pos)
-        closed = [c for c in self._result.contours if c.is_closed]
+        closed = [c for c in self._result.contours if c.is_closed and not kc.is_dimple(c)]
         # Nearest outline within 14 px wins (works for holes and outer edges alike)
         best = None
         best_d = 14.0 / self._scale
@@ -199,7 +200,7 @@ class CutCanvasWidget(QWidget):
         if not self._result or self._scale <= 0:
             return None
         wpt = self._to_world(pos)
-        closed = [c for c in self._result.contours if c.is_closed]
+        closed = [c for c in self._result.contours if c.is_closed and not kc.is_dimple(c)]
         # Prefer innermost (highest depth) containing contour, or closest outline within 10 px
         best_edge = None
         best_d = 10.0 / self._scale
@@ -217,6 +218,12 @@ class CutCanvasWidget(QWidget):
         return None
 
     def mouseMoveEvent(self, event):
+        if self._on_dimple(event.localPos()):
+            if self._hover_id is not None:
+                self._hover_id = None
+                self.update()
+            self.setCursor(Qt.CrossCursor if self._mode == "place" else Qt.ArrowCursor)
+            return
         if self._mode == "place":
             hit = self._place_hit(event.localPos())
             hid = hit[0] if hit else None
@@ -230,8 +237,22 @@ class CutCanvasWidget(QWidget):
                 self.setCursor(Qt.PointingHandCursor if hid is not None else Qt.ArrowCursor)
             self.update()
 
+    def _on_dimple(self, pos: QPointF) -> bool:
+        """True if the touch is on a dimple marker (within 14 px of its centre)."""
+        if not self._result or self._scale <= 0:
+            return False
+        for c in self._result.contours:
+            if kc.is_dimple(c):
+                q = self._to_screen(kc.dimple_center(c))
+                if math.hypot(q.x() - pos.x(), q.y() - pos.y()) <= 14.0:
+                    return True
+        return False
+
     def mousePressEvent(self, event):
         if event.button() != Qt.LeftButton:
+            return
+        if self._on_dimple(event.localPos()):
+            # Dimple markers are fixed: no flip and no lead placement.
             return
         if self._mode == "place":
             hit = self._place_hit(event.localPos())
@@ -298,7 +319,7 @@ class CutCanvasWidget(QWidget):
         self._compute_transform()
 
         # 1. Shade kept metal (sorted by nesting depth)
-        closed = [c for c in self._result.contours if c.is_closed]
+        closed = [c for c in self._result.contours if c.is_closed and not kc.is_dimple(c)]
         for c in sorted(closed, key=lambda x: x.depth):
             fill_col = QColor(C_METAL) if c.cut_type == "outside" else QColor(C_CANVAS)
             poly = QPolygonF([self._to_screen(pt) for pt in c.points])
@@ -412,6 +433,25 @@ class CutCanvasWidget(QWidget):
                 p.setPen(col)
                 p.drawText(QRectF(cx - 12, cy - 12, 24, 24), Qt.AlignCenter, str(closed_num))
 
+        # 2b. Dimple markers (DIMPLE layer): crosshair + ring at the spot centre.
+        # These are not clickable and cannot be flipped.
+        dimples = [c for c in self._result.contours if kc.is_dimple(c)]
+        if dimples:
+            dcol = QColor(C_DIMPLE)
+            for c in dimples:
+                q = self._to_screen(kc.dimple_center(c))
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(dcol, 2.0))
+                p.drawEllipse(q, 7.0, 7.0)
+                p.setPen(QPen(dcol, 1.5))
+                p.drawLine(QPointF(q.x() - 12, q.y()), QPointF(q.x() - 3, q.y()))
+                p.drawLine(QPointF(q.x() + 3, q.y()), QPointF(q.x() + 12, q.y()))
+                p.drawLine(QPointF(q.x(), q.y() - 12), QPointF(q.x(), q.y() - 3))
+                p.drawLine(QPointF(q.x(), q.y() + 3), QPointF(q.x(), q.y() + 12))
+                p.setPen(Qt.NoPen)
+                p.setBrush(QBrush(dcol))
+                p.drawEllipse(q, 2.0, 2.0)
+
         # 3. Warning banner if overlaps or tiny holes exist
         if self._result.warnings:
             banner = QRectF(10, 10, self.width() - 20, 28)
@@ -463,6 +503,16 @@ class LegendWidget(QWidget):
         p.drawEllipse(QPointF(x + 5, y), 4.5, 4.5)
         p.setPen(QColor("#ff8080"))
         p.drawText(x + 16, y + 4, "Pierce")
+        x += 16 + fm.horizontalAdvance("Pierce") + 22
+        dcol = QColor(C_DIMPLE)
+        cx = x + 7
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(dcol, 1.8))
+        p.drawEllipse(QPointF(cx, y), 4.5, 4.5)
+        p.drawLine(QPointF(cx - 8, y), QPointF(cx + 8, y))
+        p.drawLine(QPointF(cx, y - 8), QPointF(cx, y + 8))
+        p.setPen(dcol)
+        p.drawText(x + 20, y + 4, "Dimple")
 
 
 # ---------------------------------------------------------------------------
@@ -743,6 +793,7 @@ class CutSetupDialog(QDialog):
         self._refresh_mode_ui()
 
         self.counts_lbl = QLabel("")
+        self.counts_lbl.setWordWrap(True)
         self.counts_lbl.setObjectName("MonoInfo")
         panel.addWidget(self.counts_lbl)
 
@@ -842,7 +893,7 @@ class CutSetupDialog(QDialog):
         if not self._result:
             return
         target = next((c for c in self._result.contours if c.id == contour_id and c.is_closed), None)
-        if target is None or target.cut_type == "no_kerf":
+        if target is None or target.cut_type == "no_kerf" or kc.is_dimple(target):
             return
         plan = next((pl for pl in self._result.plans if pl.contour.id == contour_id), None)
         if plan is None or len(plan.torch_path) < 2:
@@ -899,7 +950,7 @@ class CutSetupDialog(QDialog):
         if not self._result:
             return
         target = next((c for c in self._result.contours if c.id == contour_id and c.is_closed), None)
-        if target is None:
+        if target is None or kc.is_dimple(target):
             return
         # Flip ONLY this shape; nested shapes stay untouched
         self._overrides[contour_id] = "inside" if target.cut_type == "outside" else "outside"
@@ -921,10 +972,13 @@ class CutSetupDialog(QDialog):
         self.canvas.set_result(self._result)
         out_c = sum(1 for c in self._result.contours if c.cut_type == "outside")
         in_c = sum(1 for c in self._result.contours if c.cut_type == "inside")
-        nk_c = sum(1 for c in self._result.contours if c.cut_type == "no_kerf")
+        nk_c = sum(1 for c in self._result.contours if c.cut_type == "no_kerf" and not kc.is_dimple(c))
+        dm_c = sum(1 for c in self._result.contours if kc.is_dimple(c))
         parts = [f"{out_c} outside", f"{in_c} inside"]
         if nk_c:
             parts.append(f"{nk_c} no kerf")
+        if dm_c:
+            parts.append(f"{dm_c} dimple" + ("s" if dm_c != 1 else ""))
         self.counts_lbl.setText("  ".join(parts))
 
     def get_settings(self) -> dict:

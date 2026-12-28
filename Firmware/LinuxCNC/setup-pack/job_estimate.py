@@ -9,7 +9,7 @@
 #   - running or paused:           JOB <elapsed job time>/<estimated total>,
 #                                  bar filled by progress through the program
 #   - finished:                    JOB <actual time>/<actual time>, full bar
-#   - no program / CLEAR:          hidden
+#   - no program / CLEAR:          JOB 0:00/0:00, empty bar (always visible)
 #
 # The estimate is built once per loaded file from LinuxCNC's G-code parser (the
 # same approach as duty_cycle.parse_program_cuts). stat.file is the filtered
@@ -919,7 +919,8 @@ class JobEstimateController:
         except Exception:
             pass
         if not self._refresh_program():
-            self._show(False)
+            # Always visible: no program, or the program was cleared.
+            self._show(True, 'JOB 0:00/0:00', 0.0, 'Job time: no program loaded.')
             return
         if self._timeline is None:
             self._show(True, 'JOB --:--', 0.0, 'Job time estimate: this program could not be parsed.')
