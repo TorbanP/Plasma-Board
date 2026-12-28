@@ -696,3 +696,28 @@ try:
 except Exception:
     pass
 # ---- end ArcRunner G-CODE REF and SPARE buttons ----
+
+# ---- ArcRunner per-axis GO buttons ----
+# Loads AxisGotoController from axis_goto.py. It adds a small GO button on each
+# visible DRO axis row, just left of that axis's 0 button. GO opens a touch
+# number pad and rapids that one axis to the typed work position (G90 G0).
+# user_periodic.py calls self.arcrunnerAxisGoto.tick() every ~100 ms.
+try:
+    import os as _ar_go_os
+    import sys as _ar_go_sys
+    _ar_go_dir = getattr(self.PATHS, 'CONFIGPATH', '') or _ar_go_os.getcwd()
+    if _ar_go_dir and _ar_go_dir not in _ar_go_sys.path:
+        _ar_go_sys.path.insert(0, _ar_go_dir)
+    import axis_goto as _ar_go_mod
+    try:
+        _ar_go_action = ACTION
+    except NameError:
+        _ar_go_action = None
+    self.arcrunnerAxisGoto = _ar_go_mod.AxisGotoController(self, hal, STATUS, linuxcnc, _ar_go_action)
+except Exception as _ar_go_err:
+    self.arcrunnerAxisGoto = None
+    try:
+        STATUS.emit('update-machine-log', 'Axis GO buttons init error: {}'.format(_ar_go_err), 'TIME')
+    except Exception:
+        pass
+# ---- end ArcRunner per-axis GO buttons ----

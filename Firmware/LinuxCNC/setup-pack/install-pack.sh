@@ -363,7 +363,7 @@ PY
 # qtplasmac_custom.py creates qtplasmac.laser_touch and qtplasmac.units_toggle at startup.
 # user_periodic.py rewrites the TORCH MODE / LASER MODE label (found by its code) and the
 # DRO top bar UNITS MM / UNITS INCH label every ~100 ms.
-for f in qtplasmac_custom.py user_periodic.py duty_cycle.py tip_change.py job_estimate.py kerf_core.py kerf_review.py custom_filter.py arcrunner_postgui.hal; do
+for f in qtplasmac_custom.py user_periodic.py duty_cycle.py tip_change.py job_estimate.py axis_goto.py kerf_core.py kerf_review.py custom_filter.py arcrunner_postgui.hal; do
     if [ ! -f "$PACK_DIR/$f" ]; then
         echo "Missing $PACK_DIR/$f"
         exit 1
@@ -399,6 +399,13 @@ if [ -f "$CFG/job_estimate.py" ] && ! cmp -s "$PACK_DIR/job_estimate.py" "$CFG/j
 fi
 cp -f "$PACK_DIR/job_estimate.py" "$CFG/job_estimate.py"
 echo "Job time estimate -> $CFG/job_estimate.py"
+
+# axis_goto.py: per-axis GO buttons in the DRO (imported by qtplasmac_custom.py).
+if [ -f "$CFG/axis_goto.py" ] && ! cmp -s "$PACK_DIR/axis_goto.py" "$CFG/axis_goto.py"; then
+    backup "$CFG/axis_goto.py"
+fi
+cp -f "$PACK_DIR/axis_goto.py" "$CFG/axis_goto.py"
+echo "Axis GO buttons -> $CFG/axis_goto.py"
 
 # tip_change.py: tip-change consumable-life reset prompts (imported by qtplasmac_custom.py).
 if [ -f "$CFG/tip_change.py" ] && ! cmp -s "$PACK_DIR/tip_change.py" "$CFG/tip_change.py"; then
@@ -906,6 +913,7 @@ echo "  - UNITS MM / UNITS INCH button in the DRO top bar (between WCS and CAMER
 echo "  - dynamic button labels -> $CFG/qtplasmac_custom.py, $CFG/user_periodic.py"
 echo "  - plasma duty-cycle limiter -> $CFG/duty_cycle.py (status bar readout + rolling 10-min history)"
 echo "  - job time estimate -> $CFG/job_estimate.py (status bar JOB elapsed/total + progress bar)"
+echo "  - axis GO buttons -> $CFG/axis_goto.py (GO beside each DRO 0 button, touch number pad)"
 echo "  - tip-change reset prompts -> $CFG/tip_change.py (after CHANGE TIP, and at CYCLE START)"
 echo "  - mode latch + units watcher + duty-cycle HAL gate -> $CFG/arcrunner_postgui.hal (loaded by POSTGUI_HALFILE)"
 echo

@@ -964,3 +964,15 @@ except Exception as _ar_hl_err:
     except Exception:
         pass
 # ---- end ArcRunner bright current G-code line ----
+
+# ---- ArcRunner per-axis GO buttons ----
+# axis_goto.py (loaded by qtplasmac_custom.py at startup) adds the GO buttons
+# and keeps them enabled only while the machine is on, homed and idle.
+# A session started before axis_goto.py was installed has no controller, so
+# this does nothing until QtPlasmaC is restarted.
+try:
+    if getattr(self, 'arcrunnerAxisGoto', None) is not None:
+        self.arcrunnerAxisGoto.tick()
+except Exception:
+    pass
+# ---- end ArcRunner per-axis GO buttons ----
