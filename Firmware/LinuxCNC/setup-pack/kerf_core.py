@@ -1538,6 +1538,8 @@ def generate_gcode(plans: List[CutPlan], kerf_width: float,
         "G21 G90 G64 P0.05",
         "G17 G40 G54",
         "M5 $0",
+        # Clear a THC disable left behind by an aborted marking job.
+        "M65 P2 (enable THC)",
     ])
     if active_mark_groups:
         # Select the operator's cutting material first so QtPlasmaC's

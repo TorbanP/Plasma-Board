@@ -1159,6 +1159,8 @@ class KerfController:
         # Load saved lead preferences
         prefs = getattr(self.h, "PREFS", None)
         self._last_real_mat_num: Optional[int] = None
+        self._synced_mat_num: Optional[int] = None
+        self._active_has_marks = False
         self._last_real_mat_name: str = ""
         if prefs is not None:
             self.lead_in_style = str(prefs.getpref("Lead in style", "arc", str, self.PREF_SECTION))
@@ -1236,6 +1238,7 @@ class KerfController:
             return
         cur_name = self._current_material_name()
         self._last_real_mat_num = cur_num
+        self._synced_mat_num = cur_num
         if cur_name:
             self._last_real_mat_name = cur_name
         kerf = self._live_kerf()
@@ -1396,6 +1399,10 @@ class KerfController:
         prev_active = self._active_file
         self._active_file = path
         self._last_kerf = self._live_kerf()
+        self._active_has_marks = any(
+            (m := kc.LAYER_COMMENT_RE.match(ln)) and m.group(1).strip().upper() in kc.LAYER_ROLES
+            for ln in raw.splitlines()
+        )
 
         user_open = self._user_open
         internal = self._internal_reload
@@ -1550,7 +1557,11 @@ class KerfController:
             self._last_real_mat_name = cur_mat_name
 
         kerf = self._live_kerf()
-        if self._last_kerf is None or abs(kerf - self._last_kerf) > 1e-4:
+        mat_changed = self._synced_mat_num is not None and cur_mat_num != self._synced_mat_num
+        if mat_changed and not (self._active_file and self._active_has_marks):
+            self._sync_state_file()
+            mat_changed = False
+        if mat_changed or self._last_kerf is None or abs(kerf - self._last_kerf) > 1e-4:
             self._sync_state_file()
             if self._active_file:
                 if self._is_idle():
