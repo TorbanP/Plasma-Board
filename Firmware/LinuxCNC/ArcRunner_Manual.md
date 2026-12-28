@@ -178,11 +178,8 @@ Never waste time squaring a heavy `4' × 4'` sheet by hand on the water table:
    - **Start GCode:**
 ```gcode
 G21 G90 G40 G64 P0.05
-; Optional: uncomment next 2 lines to auto-select QtPlasmaC Material #0
-; M190 P0
-; M66 P3 L3 Q1
 ```
-     *(Leave `M190` commented out if you prefer picking the material in QtPlasmaC or in the `CUT SETUP` review window. You do not need a manual `M0` reminder—ArcRunner's `CYCLE START` dialog automatically shows the required consumable set, mode, amps, and air pressure before the torch fires.)*
+     *(ArcRunner's filter rebuilds the filtered program from scratch and always outputs `G21` (mm) and `G54`, so any custom `M190` placed in LightBurn's Start GCode is discarded—choose the material in QtPlasmaC or inside the `CUT SETUP` review window instead. You also do not need a manual `M0` reminder: ArcRunner's `CYCLE START` dialog automatically shows the required consumable set, mode, amps, and—for manual-regulator cutters such as the PrimeWeld CUT60—the air pressure reminder before the torch fires.)*
    - **Tool On (Plasma Start):** `M3 $0 S1`
    - **Tool Off (Plasma Stop):** `M5 $0`
    - **End GCode:** `M2`
@@ -199,7 +196,7 @@ ArcRunner's filter reads LightBurn's `;Layer <NAME>` comments (the editable laye
 
 | LightBurn Layer Name | Process | What ArcRunner Generates |
 |---|---|---|
-| **`DIMPLE`** | Center-punch spotting | Spots the bounding-box center of each shape on the layer using QtPlasmaC's spotting block (e.g., drill-center marks). |
+| **`DIMPLE`** | Center-punch spotting | Spots the bounding-box center of each shape on the layer using QtPlasmaC's spotting block (e.g., drill-center marks). Uses Air by default; Argon dimpling is only used if `dimple.gas` in `powermax45xp.json` is set to `"argon"` (no on-screen switch). |
 | **`MARKAIR`** | Air plasma marking | Traces open or closed paths with no kerf offset and no lead-in, THC off, using the active machine's Air marking chart (`Light` or `Heavy`). |
 | **`MARKARGON`** | Argon plasma marking | Same as `MARKAIR` using the active machine's Argon marking chart (crisper, narrower scribe lines on Powermax 45XP). |
 | **Any other layer name** | Normal plasma cut (`CUT`) | Full kerf-compensated plasma cutting with lead-ins, inside-first order, and active material speed. |
@@ -226,7 +223,7 @@ When you open a LightBurn export in QtPlasmaC, `custom_filter.py` filters it aut
   - **Lead-Out Length & Style (`Arc` / `Line`):** Defaults to **`0.0 mm`** (off).
   - **Marking Depth (`Light` / `Heavy`):** Appears when the job has `MARKAIR` or `MARKARGON` layers; switches between the machine profile's Light and Heavy marking charts (Aluminum uses a single style) and previews the amps, speed, and cut height.
   - **`FLIP SHAPE`:** Tap any closed contour in the preview to override its **outside / inside** classification.
-  - **`PLACE LEAD`:** Tap any closed contour at the spot where you want its pierce and lead-in placed (overrides automatic lead placement for that shape).
+  - **`PLACE LEAD`:** Tap any closed contour at the spot where you want its entry placed—one touch places **both the lead-in and lead-out** at that point (overriding automatic lead placement for that shape).
   - **`APPLY` / `CANCEL`:** `APPLY` saves your overrides for that file and reloads the filtered G-code into QtPlasmaC. Changing the material in QtPlasmaC while idle also re-filters the loaded LightBurn file automatically. Non-LightBurn files (such as QtPlasmaC Conversational shapes or hand-written `.ngc` files) bypass the filter completely untouched.
 
 ### 3.4 Single-Line Stencil Font: `ArcRunnerStencil.shx`
@@ -361,7 +358,7 @@ The unused **`OHMIC PROBE`** checkbox is hidden by `torban.ca` styling, because 
 #### 4.1.5 BUTTONS Panel: EDIT, MDI and the User Buttons
 
 :::side-layout buttons
-![BUTTONS Panel in TORCH MODE: EDIT, MDI, and the User Buttons from FULL SCREEN / EXIT through ARC MANUAL / QT MANUAL](qtplasmac-ui/v22/panel_buttons_only_v22.png)
+![BUTTONS Panel in TORCH MODE: EDIT, MDI, and All 18 Panel User Buttons from FULL SCREEN / EXIT Through G-CODE REF / SPARE](v24-work/crops/panel_buttons_v24.png)
 
 **`EDIT`** opens the G-code editor for the loaded program. **`MDI`** opens Manual Data Input: an entry box and the MDI history appear over the G-code listing so you can type a command. While MDI is open the button reads **`MDI CLOSE`**.
 
@@ -476,7 +473,7 @@ On a virtual machine only, the **“Unexpected realtime delay”** warning is hi
 
 ArcRunner automatically protects the active plasma cutter from overheating by tracking **actual arc-on time over a rolling 10-minute (`600 s`) window**. Duty-cycle ratings are loaded automatically from the active machine profile in `plasma_machines/*.json` (Powermax 45XP table below; PrimeWeld CUT60 is `100% @ 46 A` and `60% @ 60 A`—Section 5.7). History is saved in `arcrunner_duty_history.json` inside the LinuxCNC config directory, so recent cutting still counts across LinuxCNC restarts.
 
-![Bottom Status Bar Duty-Cycle Indicator Left of TOOL: TORCH (45 A, 30% Used, 1:30 of 5:00 Rolling Allowance)](duty-cycle-screenshots/duty_indicator_main_bar.png)
+![Bottom Status Bar Showing JOB Estimate, DUTY 45A Rolling Allowance Indicator Left of TOOL: TORCH, and TIP Wear Indicator](v24-work/crops/duty_status_bar_v24.png)
 
 | Powermax 45XP Cut Current (200–240 V 1-ph, 40 °C / 104 °F) | Rated Duty Cycle | Max Arc-On Time in Any Rolling 10:00 Window |
 |---|---|---|
@@ -495,7 +492,7 @@ Between rated points, `duty_cycle.py` conservatively uses the **next higher rate
 - **Single Cut Longer Than the Whole Allowance:** If one continuous cut is longer than the entire rolling allowance (for example, a 6-minute cut at `45 A` where the allowance is `5:00`), ArcRunner waits for **full recovery** (rolling window drained), logs a warning in the machine log, and then runs the cut through without mid-cut interruption.
 - **Switching or Adding Plasma Cutters:** Switching machines in **`SETTINGS → UTILITIES → PLASMA MACHINE`** reloads `duty_cycle.py` automatically with the new cutter's `duty_cycle` ratings from `plasma_machines/<id>.json` (Section 5.7)—no Python edits required.
 
-**Installing the theme, materials & buttons:** Copy `setup-pack` into the **`G-Code`** drop folder, close ArcRunner, then run `bash ~/linuxcnc/nc_files/G-Code/setup-pack/install-pack.sh`. That command runs the installer script with `bash`; the installer does all the copying and backs up what it replaces. It backs up the existing material file, `.prefs`, INI files, `qtplasmac_custom.qss`, and `dro_units.py` (suffix `.bak-<timestamp>`), then installs the IBM Plex Sans / IBM Plex Mono / Oxanium fonts, the 49-entry Powermax 45XP metric material table, the `torban.ca` colors, the button layout above, the sample laser offset `X 0.0` / `Y -50.0 mm`, and hides the unused **`OHMIC PROBE`** checkbox (`#label_67` / `#ohmic_probe_enable` in `qtplasmac_custom.qss`) since this table probes with the mechanical float switch. It also installs the 4-second ArcRunner ASCII boot splash (`arcrunner-splash.png`, listing contributors Torban Peterson, Cameron Eccleston, Jim Eccleston, and Shawn Christie; `[DISPLAY]` `INTRO_GRAPHIC` / `INTRO_TIME = 4`), the ArcRunner window and desktop icon (`arcrunner-icon.png`), the window title `[DISPLAY] TITLE = ArcRunner`, and full-screen startup (`DISPLAY = qtvcp -f ...`), plus the two helper scripts the new buttons run: `window_ctl.py` (**`FULL SCREEN`** / **`EXIT`**) and `open_manual.py` (**`ARC MANUAL`**), along with `ArcRunner_Manual.pdf` itself. To leave full-screen from the touchscreen, tap **`FULL SCREEN`**; with a keyboard, `Alt+F11` does the same. It also installs the ArcRunner Python, profile, and HAL helpers: `qtplasmac_custom.py` (creates `qtplasmac.units_toggle`, `qtplasmac.laser_touch`, and `qtplasmac.duty_hold` pins and initializes the ArcRunner modules at startup), `user_periodic.py` (updates dynamic button labels, DRO bar layout, laser crosshair, duty-cycle limiter, job estimate, axis `GO` buttons, and tip-change watcher about every 100 ms), `plasma_machine.py` + `machine_selector.py` + `plasma_machines/` (machine profiles and live switcher, preserving existing profiles on reinstall), `custom_filter.py` + `kerf_core.py` + `kerf_review.py` + `cut_setup.py` (LightBurn kerf/speed/marking filter and `CUT SETUP` review), `duty_cycle.py` (rolling 10-minute duty-cycle limiter), `tip_change.py` (per-set consumable tracking, `CYCLE START` setup, phase-transition prompts, and wear warnings), `job_estimate.py` (status-bar job estimate), `axis_goto.py` (per-axis DRO `GO` number pad), `gcode_reference.py` (`G-CODE REF` cheat sheet), `arcrunner_postgui.hal` (loaded by `POSTGUI_HALFILE`, runs the shared Torch/Laser mode latch, starts `dro_units.py --watch`, and wires the duty-cycle pre-pierce gate including `loadrt timedelay names=arcrunner.duty-hold-delay`), and `band_frame.py`. It also copies `arcrunner_frame_test.ngc` into `~/linuxcnc/nc_files`, and copies the real-machine rehoming files (`clearpath_rehome.comp`, `clearpath_rehome.hal`, `arcrunner_homing.ini`, `clearpath_msp_settings.md`) into the config folder without enabling them so simulator configs keep working. **Touchscreen tabs & jog buttons:** `torban_ca.qss` sets a `44px` minimum height on the bottom navigation tabs (`QTabBar::tab` — `MAIN`, `CONVERSATIONAL`, `PARAMETERS`, `SETTINGS`, `STATISTICS`) for easier touchscreen tapping. `setup-pack/` also upgrades the six `X± / Y± / Z±` jog arrows to crisp **64×64 px phosphor-green touch buttons** with bold directional arrows and axis labels: `user_periodic.py` removes the stock `40×40` triangle icon and writes the arrow + axis label, and `torban_ca.qss` draws the square green buttons with a bright pressed state. The same stylesheet slightly reduces the font of `CONTINUOUS`, `FAST` and `SLOW` at the top of the `JOGGING` panel so those labels are no longer clipped. No QtPlasmaC system files are modified. A handheld controller or wired MPG pendant is still a handy alternative for frequent jogging (Appendix A).
+**Installing the theme, materials & buttons:** Copy `setup-pack` into the **`G-Code`** drop folder, close ArcRunner, then run `bash ~/linuxcnc/nc_files/G-Code/setup-pack/install-pack.sh`. That command runs the installer script with `bash`; the installer does all the copying and backs up what it replaces. It backs up the existing material file, `.prefs`, INI files, `qtplasmac_custom.qss`, and `dro_units.py` (suffix `.bak-<timestamp>`), then installs the IBM Plex Sans / IBM Plex Mono / Oxanium fonts, the 49-entry Powermax 45XP metric material table (if a non-45XP machine profile is active, its live material table is kept intact rather than overwritten), the `torban.ca` colors, the button layout above, the sample laser offset `X 0.0` / `Y -50.0 mm`, and hides the unused **`OHMIC PROBE`** checkbox (`#label_67` / `#ohmic_probe_enable` in `qtplasmac_custom.qss`) since this table probes with the mechanical float switch. It also installs the 4-second ArcRunner ASCII boot splash (`arcrunner-splash.png`, listing contributors Torban Peterson, Cameron Eccleston, Jim Eccleston, and Shawn Christie; `[DISPLAY]` `INTRO_GRAPHIC` / `INTRO_TIME = 4`), the ArcRunner window and desktop icon (`arcrunner-icon.png`), the window title `[DISPLAY] TITLE = ArcRunner`, and full-screen startup (`DISPLAY = qtvcp -f ...`), plus the two helper scripts the new buttons run: `window_ctl.py` (**`FULL SCREEN`** / **`EXIT`**) and `open_manual.py` (**`ARC MANUAL`**), along with `ArcRunner_Manual.pdf` itself (`ArcRunner_Manual.pdf` must be inside `setup-pack/` or the folder immediately above it for the installer to copy it). To leave full-screen from the touchscreen, tap **`FULL SCREEN`**; with a keyboard, `Alt+F11` does the same. It also installs the ArcRunner Python, profile, and HAL helpers: `qtplasmac_custom.py` (creates `qtplasmac.units_toggle`, `qtplasmac.laser_touch`, and `qtplasmac.duty_hold` pins and initializes the ArcRunner modules at startup), `user_periodic.py` (updates dynamic button labels, DRO bar layout, laser crosshair, duty-cycle limiter, job estimate, axis `GO` buttons, and tip-change watcher about every 100 ms), `plasma_machine.py` + `machine_selector.py` + `plasma_machines/` (machine profiles and live switcher, preserving existing profiles on reinstall), `custom_filter.py` + `kerf_core.py` + `kerf_review.py` + `cut_setup.py` (LightBurn kerf/speed/marking filter and `CUT SETUP` review), `duty_cycle.py` (rolling 10-minute duty-cycle limiter), `tip_change.py` (per-set consumable tracking, `CYCLE START` setup, phase-transition prompts, and wear warnings), `job_estimate.py` (status-bar job estimate), `axis_goto.py` (per-axis DRO `GO` number pad), `gcode_reference.py` (`G-CODE REF` cheat sheet), `arcrunner_postgui.hal` (loaded by `POSTGUI_HALFILE`, runs the shared Torch/Laser mode latch, starts `dro_units.py --watch`, and wires the duty-cycle pre-pierce gate including `loadrt timedelay names=arcrunner.duty-hold-delay`), and `band_frame.py`. It also copies `arcrunner_frame_test.ngc` into `~/linuxcnc/nc_files`, and copies the real-machine rehoming files (`clearpath_rehome.comp`, `clearpath_rehome.hal`, `arcrunner_homing.ini`, `clearpath_msp_settings.md`) into the config folder without enabling them so simulator configs keep working. **Touchscreen tabs & jog buttons:** `torban_ca.qss` sets a `44px` minimum height on the bottom navigation tabs (`QTabBar::tab` — `MAIN`, `CONVERSATIONAL`, `PARAMETERS`, `SETTINGS`, `STATISTICS`) for easier touchscreen tapping. `setup-pack/` also upgrades the six `X± / Y± / Z±` jog arrows to crisp **64×64 px phosphor-green touch buttons** with bold directional arrows and axis labels: `user_periodic.py` removes the stock `40×40` triangle icon and writes the arrow + axis label, and `torban_ca.qss` draws the square green buttons with a bright pressed state. The same stylesheet slightly reduces the font of `CONTINUOUS`, `FAST` and `SLOW` at the top of the `JOGGING` panel so those labels are no longer clipped. No QtPlasmaC system files are modified. A handheld controller or wired MPG pendant is still a handy alternative for frequent jogging (Appendix A).
 
 
 ### 4.2 How QtPlasmaC Controls Torch Height (IHS Touch-Off & Cut Cycle)
@@ -536,7 +533,7 @@ Use the **`CONVERSATIONAL`** tab to knock out simple shop parts right at the 21.
 
 ### 4.5 `SETTINGS` Tab — Live Color Theming, User Buttons & Laser Offsets
 
-![SETTINGS Tab — torban.ca GUI Colors, Paired User Button Entries & SET OFFSETS](qtplasmac-ui/v18/qtplasmac_settings_v18.png)
+![SETTINGS Tab — All 20 USER BUTTON ENTRIES (Including CUT SETUP, G-CODE REF, SPARE) and UTILITIES Column with PLASMA MACHINE Above SET OFFSETS](v24-work/crops/settings_tab_v24.png)
 
 - **Live `GUI COLORS` Customization:** Tap any color swatch under **`GUI COLORS`** (Foreground/Text, Highlight, LEDs, Background, Background Alt, Frames, E-Stop, Disabled, Preview Background) to re-theme the touchscreen live—no code editing required. *(Advanced button/font tweaks can also be made via Qt `.qss` stylesheets.)*
 - **User Buttons & Peripherals:** The **`USER BUTTON ENTRIES`** list shows all 20 slots with their Name and Code (slots 1–16 and 19–20 hold the 9 paired rows in the `BUTTONS` panel, and slots 17–18 are `GOTO HOME` and `CUT SETUP` in the DRO top bar—Section 4.1.5). You can rename or edit buttons here; they are saved to `<machine>.prefs` `[BUTTONS]`.
@@ -561,7 +558,7 @@ If a slag bridge, worn nozzle, or sudden arc loss interrupts a cut mid-path, you
 1. QtPlasmaC automatically pauses motion (or tap **`CYCLE PAUSE`** manually if you spot a bad cut).
 2. The **`CUT RECOVERY`** pad shown at left **replaces the `JOGGING` panel automatically** whenever a cut is paused mid-cut—there is no separate button to tap to open it.
 3. Use the **`REV` / `FWD`** buttons to jog the torch **backward along the exact programmed kerf path** to just before where the arc dropped (and use the directional arrows if you need a tiny kerf offset nudge).
-4. *(Optional)* Tap **`CHANGE TIP`** if the nozzle/electrode is blown—the torch parks at a corner, lets you swap parts, and returns automatically.
+4. *(Optional)* Tap **`CHANGE TIP`** if the nozzle/electrode is blown—the torch parks at machine `X 100`, `Y 100 mm` (`3.94 in`) so you can swap parts. It does **not** return automatically: tap **`CHANGE TIP`** again (stays paused), **`CYCLE RESUME`**, or **`CYCLE STOP`** to bring the torch back, then answer the per-set `TIP CHANGE` prompt (Section 4.1.5 and Section 6.2).
 5. Tap **`RESUME`**—QtPlasmaC re-probes, re-pierces cleanly in the existing kerf, and finishes the rest of the part!
 :::
 
@@ -710,6 +707,7 @@ All values below are extracted verbatim from the official **Hypertherm Powermax 
 All marking and dimpling operations on the Powermax 45XP use the **Marking / Dimpling** consumable set (**`Nozzle 420415`**, **`Shield 420542`**, `Cap 220854`, `Electrode 220842`, `Swirl 220857`) with the front-panel mode switch set to **`Gouge / Marking`** (max `25 A`, **THC off**, `0 s` pierce delay). ArcRunner selects these values automatically from `plasma_machines/powermax45xp.json` when filtering `DIMPLE`, `MARKAIR`, and `MARKARGON` LightBurn layers (Section 3.2).
 
 #### Dimpling / Center-Punch Spotting (`DIMPLE` Layer)
+*ArcRunner defaults to **Air** dimpling (`"gas": "air"` in `powermax45xp.json`). Argon dimpling is only used if `dimple.gas` in `plasma_machines/powermax45xp.json` is edited to `"argon"`; there is no on-screen switch for dimple gas.*
 
 | Gas | Metal | Pierce Height (mm / in) | Spotting Time | Current |
 |---|---|---|---|---|
@@ -794,10 +792,10 @@ Cut height is **`1.5 mm` (`0.06 in`)** for every row across all three metals (30
 | **`1, 2`** | `START / STOP` (dry contact) | Close contact to fire torch — drive from existing torch-start relay **`K1`** (same role as 45XP CPC pins 3–4). |
 | **`6 (+)` / `4 (-)`** | **`1/50` divided arc voltage** | Matches the `50:1` THCAD-10 setup (`100 V` arc → `2.0 V`; `339 V` OCV → `6.8 V`, safely inside THCAD-10 `0–10 V` range). |
 | **`3 (+)` / `4 (-)`** | Raw undivided arc voltage (`1:1`) | **DO NOT** connect directly to the THCAD-10 (`10 V` full scale). |
-| **`5 (+)` / `7 (-)`** | Raw arc voltage via `150 kΩ` each | Adds `300 kΩ` series resistance against THCAD-10's `100 kΩ` input (~25:1, input-impedance dependent) — use pins `6/4` instead. |
+| **`5 (+)` / `7 (-)`** | Raw arc voltage via `150 kΩ` each | **DO NOT** connect to the THCAD-10: `300 kΩ` series + THCAD-10's `100 kΩ` input is a **`4:1`** divider (~25 V at a `100 V` arc and ~85 V at `339 V` OCV, far above the `10 V` full-scale range). Use pins `6/4` instead. |
 
 > **WARNING — CUT60 Hardware Caveats Before Wiring:**
-> 1. **No Arc OK Output:** Unlike the Powermax 45XP, the PrimeWeld CUT60 has **no Arc OK relay/contact**. Before cutting with a CUT60, configure QtPlasmaC to derive Arc OK from arc voltage (Mode 0 / Mode 1 voltage-based Arc OK) or change the `IN0` wiring accordingly.
+> 1. **No Arc OK Output:** Unlike the Powermax 45XP, the PrimeWeld CUT60 has **no Arc OK relay/contact**. In QtPlasmaC, **Mode 0** derives Arc OK from arc voltage, while **Mode 1** requires an external Arc OK input. Before cutting with a CUT60, either **switch QtPlasmaC to Mode 0**, or **add a reed-relay Arc OK on the work lead** (3 turns of the work lead wrapped around a non-conductive tube holding a reed relay) and **keep Mode 1**.
 > 2. **Verify Divided Voltage Before Relying on THC:** Earlier CUT60 units had community reports of divided-voltage EMI spikes; GEN4 units with the CNC port at the top right of the rear panel are generally clean. Measure DC voltage across pins `6 (+)` and `4 (-)` during a test cut (roughly `1.76–2.08 V` for a typical `90–110 V` arc) before enabling THC.
 
 ---
@@ -1942,7 +1940,7 @@ LightBurn has a built-in **Rotary Setup** (`Laser Tools → Rotary Setup`, `Ctrl
 2. Set **Rotary Axis** to **`A Axis`**, so rotation is written as `A` moves and the gantry `Y` stays free.
 3. Enter the pipe's **outside diameter (OD)**. LightBurn uses it to convert the flat drawing into rotation around the pipe, so re-measure it for every different pipe size.
 4. Draw the unwrapped saddle, notch, slot, or hole pattern flat in 2D, as if the pipe surface were rolled out.
-5. Export plain-geometry G-code with the Custom GCode device (Section 3) to the `G-Code` share (`~/linuxcnc/nc_files/G-Code/`) and open it in QtPlasmaC. ArcRunner's filter and QtPlasmaC handle kerf/lead-ins (on flat-sheet `X/Y` cuts), pierce delay, THC, and Z touch-off while rotary `X/A` motion follows the pipe.
+5. **Filter Limitation (Rotary Not Yet Supported by `kerf_core.py`):** ArcRunner's LightBurn filter (`custom_filter.py` / `kerf_core.py`) only parses `X`, `Y`, `I`, and `J` and rewrites the file, so any `A`-axis moves in a LightBurn rotary export are **dropped**. The current filter does not support rotary exports and will need to be extended or bypassed (for example, by disabling `custom_filter.py` in the separate `ArcRunner Rotary` config) before this LightBurn rotary workflow is usable.
 6. Before cutting steel, run a dry test with the torch off and confirm one full turn reads `360` degrees on the `A` DRO.
 
 **Round pipe vs. square tube:** round pipe is straightforward — the pattern wraps around with `X`/`A` motion while Z probing and THC follow the surface. Square tube is harder: the torch must stay square to each flat face and slow down or re-orient at the corners, which needs corner-speed planning or 4-axis CAM. Treat square tube as a later project.
@@ -2033,7 +2031,7 @@ net water-down-valve  <= water-down-or.out        => hm2_7i76e.0.7i76.0.0.output
 ```
 
 - **Stopping Right Below the Slats:** Either tune `auto-drain-timer.width` (e.g., `20–30 s`) against your vent needle valve, or add an optional **low-level float switch** on `TB6-11` (`IN10`) inside the same external sight-glass tube to stop venting right below the slats.
-- **Alternative — LightBurn End G-Code:** Map `motion.digital-out-00` into `water-down-or.in0` instead of the `oneshot` timer, and place `M64 P0`, `G4 P20`, `M65 P0` right before `M2` in LightBurn's End G-Code so individual G-code files control the drain.
+- **Note on LightBurn End G-Code (`M64 P0` / `M65 P0`):** This alternative does **not** work with the ArcRunner LightBurn filter (`custom_filter.py` / `kerf_core.py`), because the filter rebuilds LightBurn exports and discards custom End G-Code commands. Use the HAL `AUTO DRAIN` method above for LightBurn jobs (custom `M64 P0` / `G4 P20` / `M65 P0` End G-Code only runs in non-LightBurn files that bypass the filter).
 
 > **Submerged Cutting Notes (Powermax 45XP):**
 > - **Mild Steel & Stainless Steel ONLY:** **Never** cut aluminum submerged—hydrogen gas becomes trapped beneath the plate and can detonate. Always drain the table below the slats before cutting aluminum.
