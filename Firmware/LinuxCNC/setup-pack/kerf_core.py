@@ -357,6 +357,24 @@ def default_lead_in_len(material_name: str) -> float:
     return max(MIN_LEAD_IN_MM, round(t, 3))
 
 
+KERF_OVERRIDE_MAX = 6.0  # mm, upper clamp for the CUT SETUP kerf override
+KERF_OVERRIDE_STEP = 0.05  # mm
+
+
+def gcode_units_inch(text: str) -> bool:
+    """True when the program is in inches: the last G20/G21 before the first motion wins (default mm)."""
+    inch = False
+    for raw in text.splitlines():
+        code = _strip_comment(raw).upper().replace(" ", "")
+        if not code:
+            continue
+        for m in re.finditer(r"G(20|21)(?!\d)", code):
+            inch = m.group(1) == "20"
+        if re.search(r"[XY]", code) and re.search(r"G0?[0-3](?!\d)", code):
+            break
+    return inch
+
+
 def has_marker(text: str) -> bool:
     """Return True if the file looks like a LightBurn export.
 
@@ -1495,7 +1513,8 @@ def generate_gcode(plans: List[CutPlan], kerf_width: float,
                    marks_argon: Optional[List[Contour]] = None,
                    marking_style: str = "light",
                    material_num: Optional[int] = None,
-                   machine_profile: Optional[dict] = None) -> str:
+                   machine_profile: Optional[dict] = None,
+    kerf_override_material: Optional[float] = None) -> str:
     dimples = dimples or []
     marks_air = marks_air or []
     marks_argon = marks_argon or []
@@ -1528,6 +1547,8 @@ def generate_gcode(plans: List[CutPlan], kerf_width: float,
         ";ArcRunner kerf and speed filter",
         f";Kerf: {kerf_width:.2f} mm | Lead-in: {lead_in_len:.1f} mm ({lead_in_style}) | Lead-out: {lead_out_len:.1f} mm ({lead_out_style})",
     ]
+    if kerf_override_material is not None:
+        lines.append(f";ArcRunner:kerf-override={kerf_width:.2f} (material {float(kerf_override_material):.2f})")
     if material_name:
         lines.append(f";Material: {material_name}")
     if active_mark_groups:
@@ -1702,9 +1723,16 @@ def process_gcode(
     marking_style: str = "light",
     material_num: Optional[int] = None,
     machine_profile: Optional[dict] = None,
+    kerf_override: Optional[float] = None,
 ) -> FilterResult:
     """Process a LightBurn G-code string. Files that are not LightBurn exports pass through unchanged."""
     style_norm = "heavy" if str(marking_style or "light").strip().lower() == "heavy" else "light"
+    # CUT SETUP kerf override (this job only): replaces the material kerf for the
+    # offset, leads and output. kerf_width stays the material value for the comment.
+    material_kerf = float(kerf_width)
+    override_active = kerf_override is not None
+    if override_active:
+        kerf_width = max(0.0, min(KERF_OVERRIDE_MAX, float(kerf_override)))
     marked = has_marker(text)
     if require_marker and not marked:
         return FilterResult(
@@ -1816,6 +1844,7 @@ def process_gcode(
         marking_style=style_norm,
         material_num=material_num,
         machine_profile=machine_profile,
+        kerf_override_material=material_kerf if override_active else None,
     )
 
     return FilterResult(

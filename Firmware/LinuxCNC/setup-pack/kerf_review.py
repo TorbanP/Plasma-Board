@@ -37,6 +37,7 @@ from PyQt5.QtWidgets import (
     QSizePolicy,
     QVBoxLayout,
     QWidget,
+    QApplication,
 )
 
 import kerf_core as kc
@@ -267,15 +268,80 @@ class CutCanvasWidget(QWidget):
 
     def _exaggerated_offset(self, pts: List[kc.Point], cut_type: str) -> List[kc.Point]:
         """Compute visually readable dashed torch path (~7 px off the outline)."""
-        vis_dist = max(self._result.kerf_width * 0.5, 7.0 / max(self._scale, 1e-4))
+        vis_dist = self._visual_offset_dist()
         d = vis_dist if cut_type == "outside" else -vis_dist
         off = kc.offset_polygon(pts, d)
         if off is None:
             return list(pts)
         return kc.enforce_direction(off, cut_type)
 
-    def _exaggerated_lead(self, lead: kc.LeadMove, at_start: bool, px_len: float = 18.0) -> List[QPointF]:
-        """Lead drawn ~18 px long, anchored at its contour end (entry/exit) and keeping its shape and side."""
+    def _visual_offset_dist(self) -> float:
+        """World distance used to draw the dashed torch path (at least ~7 px off the outline)."""
+        return max(self._result.kerf_width * 0.5, 7.0 / max(self._scale, 1e-4))
+
+    @staticmethod
+    def _nearest_on_outline(pt: kc.Point, poly: List[kc.Point]) -> Tuple[kc.Point, int]:
+        """Nearest point on a closed outline, plus the index of the segment it lies on."""
+        n = len(poly)
+        best_q, best_i, best_d = poly[0], 0, float("inf")
+        for i in range(n):
+            a = poly[i]
+            b = poly[(i + 1) % n]
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            l2 = dx * dx + dy * dy
+            if l2 <= 1e-18:
+                continue
+            f = max(0.0, min(1.0, ((pt[0] - a[0]) * dx + (pt[1] - a[1]) * dy) / l2))
+            q = (a[0] + f * dx, a[1] + f * dy)
+            d = math.hypot(pt[0] - q[0], pt[1] - q[1])
+            if d < best_d:
+                best_q, best_i, best_d = q, i, d
+        return best_q, best_i
+
+    def _scrap_side_normal(self, q: kc.Point, seg_i: int, c: kc.Contour) -> Tuple[float, float]:
+        """Unit normal at outline point q pointing to the scrap side (outside for outside cuts, into the hole for inside cuts)."""
+        poly = c.points
+        a = poly[seg_i]
+        b = poly[(seg_i + 1) % len(poly)]
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        L = math.hypot(dx, dy)
+        if L <= 1e-12:
+            return 0.0, 0.0
+        lx, ly = -dy / L, dx / L
+        eps = 1e-3
+        left_outside = not kc.point_in_polygon((q[0] + lx * eps, q[1] + ly * eps), poly)
+        ox, oy = (lx, ly) if left_outside else (-lx, -ly)
+        if c.cut_type == "inside":
+            ox, oy = -ox, -oy
+        return ox, oy
+
+    def _lead_anchor_on_visual_path(self, anchor: kc.Point, c: kc.Contour,
+                                    vis_ring: List[kc.Point]) -> kc.Point:
+        """Map a lead's contour-side end (on the true offset path) onto the exaggerated dashed torch path.
+
+        The dashed path is drawn further from the outline than the real kerf offset
+        whenever half the kerf is under ~7 px, so a lead drawn at its true end would
+        stop on the solid outline. The end is moved out along the same normal, from
+        the outline, to the dashed path's distance.
+        """
+        if not c.points or len(c.points) < 3 or not vis_ring:
+            return anchor
+        q, seg_i = self._nearest_on_outline(anchor, c.points)
+        vx, vy = anchor[0] - q[0], anchor[1] - q[1]
+        d = math.hypot(vx, vy)
+        if d > 1e-6:
+            ux, uy = vx / d, vy / d
+        else:
+            ux, uy = self._scrap_side_normal(q, seg_i, c)
+        vis = self._visual_offset_dist()
+        cand = (q[0] + ux * vis, q[1] + uy * vis)
+        # Snap onto the dashed ring so corner arcs and pruned offsets still line up.
+        _, _, snapped = kc.nearest_point_on_path(vis_ring, cand)
+        return snapped
+
+    def _exaggerated_lead(self, lead: kc.LeadMove, at_start: bool, contour: Optional[kc.Contour] = None,
+                          vis_ring: Optional[List[kc.Point]] = None, px_len: float = 18.0) -> List[QPointF]:
+        """Lead drawn ~18 px long, anchored on the dashed torch path at its entry/exit, keeping its shape and side."""
         pts = [self._to_screen(pt) for pt in lead.preview_pts]
         if len(pts) < 2:
             return []
@@ -285,10 +351,16 @@ class CutCanvasWidget(QWidget):
         if chord < 1e-6:
             return []
         k = max(1.0, px_len / chord)
-        return [
+        drawn = [
             QPointF(anchor.x() + (q.x() - anchor.x()) * k, anchor.y() + (q.y() - anchor.y()) * k)
             for q in pts
         ]
+        if contour is not None and vis_ring:
+            end_world = lead.start if at_start else lead.end
+            target = self._to_screen(self._lead_anchor_on_visual_path(end_world, contour, vis_ring))
+            dx, dy = target.x() - anchor.x(), target.y() - anchor.y()
+            drawn = [QPointF(q.x() + dx, q.y() + dy) for q in drawn]
+        return drawn
 
     def _draw_arrow(self, p: QPainter, a: QPointF, b: QPointF, col: QColor, sz: float = 8.0) -> None:
         dx, dy = b.x() - a.x(), b.y() - a.y()
@@ -351,6 +423,11 @@ class CutCanvasWidget(QWidget):
             if c.is_closed and spts:
                 spts.append(spts[0])
 
+            # Dashed torch path as drawn (exaggerated), used to anchor the leads on it
+            vis_ring: List[kc.Point] = []
+            if c.is_closed and not c.too_small and plan.torch_path:
+                vis_ring = self._exaggerated_offset(c.points, c.cut_type)
+
             # Hover glow
             if c.id == self._hover_id and c.is_closed:
                 p.setPen(QPen(QColor("#ffffff"), 6, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
@@ -366,7 +443,6 @@ class CutCanvasWidget(QWidget):
                 closed_num = shape_nums.get(c.id, 0)
                 # Exaggerated dashed torch path + direction arrows
                 if not c.too_small and plan.torch_path:
-                    vis_ring = self._exaggerated_offset(c.points, c.cut_type)
                     vpts = [self._to_screen(pt) for pt in vis_ring]
                     if vpts:
                         vpts.append(vpts[0])
@@ -399,7 +475,7 @@ class CutCanvasWidget(QWidget):
 
                 # Lead-in (white) + Pierce dot (red), drawn exaggerated for visibility
                 if plan.lead_in and plan.lead_in.kind != "none":
-                    lpts = self._exaggerated_lead(plan.lead_in, at_start=False)
+                    lpts = self._exaggerated_lead(plan.lead_in, at_start=False, contour=c, vis_ring=vis_ring)
                     if lpts:
                         p.setPen(QPen(QColor("#ffffff"), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
                         p.setBrush(Qt.NoBrush)
@@ -411,7 +487,7 @@ class CutCanvasWidget(QWidget):
 
                 # Lead-out (green) if enabled
                 if plan.lead_out and plan.lead_out.kind != "none":
-                    lpts = self._exaggerated_lead(plan.lead_out, at_start=True)
+                    lpts = self._exaggerated_lead(plan.lead_out, at_start=True, contour=c, vis_ring=vis_ring)
                     if lpts:
                         p.setPen(QPen(QColor(C_FG), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
                         p.setBrush(Qt.NoBrush)
@@ -589,19 +665,34 @@ class CutSetupDialog(QDialog):
         lead_in_manual: bool = False,
         placements: Optional[Dict[int, kc.Point]] = None,
         marking_style: str = "light",
+        kerf_override: Optional[float] = None,
     ):
         super().__init__(parent)
         ensure_fonts_loaded()
         self.setWindowTitle("ArcRunner — Cut Setup")
         self.setModal(True)
+        self.setWindowModality(Qt.ApplicationModal)
+        # Full screen on the screen QtPlasmaC is on (1920x1080 touchscreen),
+        # frameless, and kept above the QtPlasmaC window. Modal, so QtPlasmaC
+        # cannot be operated until CANCEL or APPLY closes it.
+        self.setWindowFlags(
+            (self.windowFlags() | Qt.Window | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+            & ~Qt.WindowContextHelpButtonHint
+        )
         self.resize(1180, 780)
-        self.setWindowFlags(self.windowFlags() | Qt.Window)
 
         self._filename = filename
         self._raw_gcode = raw_gcode
         self._materials = materials or [(0, "Default Material", kerf_width, 0.0)]
         self._selected_mat_num = current_mat_num
-        self._kerf_width = float(kerf_width)
+        self._material_kerf = float(kerf_width)
+        self._kerf_override_on = kerf_override is not None
+        self._kerf_override = (
+            max(0.0, min(kc.KERF_OVERRIDE_MAX, round(float(kerf_override) / kc.KERF_OVERRIDE_STEP) * kc.KERF_OVERRIDE_STEP))
+            if kerf_override is not None else float(kerf_width)
+        )
+        self._kerf_width = self._kerf_override if self._kerf_override_on else self._material_kerf
+        self._inch_file = kc.gcode_units_inch(raw_gcode) if hasattr(kc, "gcode_units_inch") else False
         self._lead_in_manual = bool(lead_in_manual) and lead_in_len is not None
         self._lead_in_len = float(lead_in_len) if lead_in_len is not None else 5.0
         self._lead_in_style = lead_in_style.lower()
@@ -713,6 +804,10 @@ class CutSetupDialog(QDialog):
             QPushButton:hover {{
                 background-color: #132618;
             }}
+            QPushButton:disabled {{
+                border: 2px solid #2d5a3c;
+                color: #2d5a3c;
+            }}
             QPushButton[active="true"] {{
                 background-color: {C_FG};
                 color: {C_BG};
@@ -795,6 +890,37 @@ class CutSetupDialog(QDialog):
         self.mat_meta.setObjectName("DimText")
         panel.addWidget(self.mat_meta)
         self._refresh_mat_meta()
+
+        # KERF (material value by default; OVERRIDE unlocks - / value / +)
+        k_title = QLabel("KERF")
+        k_title.setObjectName("SectionTitle")
+        panel.addWidget(k_title)
+        k_row = QHBoxLayout()
+        k_lbl = QLabel("Width")
+        k_lbl.setFixedWidth(70)
+        k_lbl.setStyleSheet(f"color: {C_FG}; font-size: 11pt;")
+        self.kf_minus_btn = QPushButton("−")
+        self.kf_minus_btn.setFixedSize(36, 34)
+        self.kf_minus_btn.clicked.connect(lambda: self._step_kerf(-kc.KERF_OVERRIDE_STEP))
+        self.kf_val_lbl = QLabel("")
+        self.kf_val_lbl.setObjectName("SpinValue")
+        self.kf_val_lbl.setAlignment(Qt.AlignCenter)
+        self.kf_val_lbl.setFixedSize(102, 34)
+        self.kf_plus_btn = QPushButton("+")
+        self.kf_plus_btn.setFixedSize(36, 34)
+        self.kf_plus_btn.clicked.connect(lambda: self._step_kerf(+kc.KERF_OVERRIDE_STEP))
+        self.kf_override_btn = QPushButton("OVERRIDE")
+        self.kf_override_btn.setFixedSize(104, 34)
+        self.kf_override_btn.setCheckable(True)
+        self.kf_override_btn.clicked.connect(self._toggle_kerf_override)
+        k_row.addWidget(k_lbl)
+        k_row.addWidget(self.kf_minus_btn)
+        k_row.addWidget(self.kf_val_lbl)
+        k_row.addWidget(self.kf_plus_btn)
+        k_row.addWidget(self.kf_override_btn)
+        k_row.addStretch(1)
+        panel.addLayout(k_row)
+        self._refresh_kerf_ui()
 
         # LEAD-IN
         li_title = QLabel("LEAD-IN")
@@ -983,14 +1109,61 @@ class CutSetupDialog(QDialog):
         self._placements[contour_id] = (q[0], q[1])
         self._recompute()
 
+    def _fmt_kerf(self, mm: float) -> str:
+        """Kerf text in the file's units: mm (2 decimals) or inch (4 decimals) for G20 files."""
+        if self._inch_file:
+            return f"{mm / 25.4:.4f} in"
+        return f"{mm:.2f} mm"
+
+    def _refresh_kerf_ui(self) -> None:
+        on = self._kerf_override_on
+        self.kf_val_lbl.setText(self._fmt_kerf(self._kerf_width))
+        for b in (self.kf_minus_btn, self.kf_plus_btn):
+            b.setEnabled(on)
+        self.kf_override_btn.setChecked(on)
+        self.kf_override_btn.setProperty("active", "true" if on else "false")
+        self.kf_override_btn.style().unpolish(self.kf_override_btn)
+        self.kf_override_btn.style().polish(self.kf_override_btn)
+        # Read-only look while the material value is shown
+        self.kf_val_lbl.setStyleSheet("" if on else f"color: {C_DIM};")
+
+    def _toggle_kerf_override(self) -> None:
+        self._kerf_override_on = not self._kerf_override_on
+        if self._kerf_override_on:
+            # Start from the material value so the first +/- moves from there
+            self._kerf_override = max(0.0, min(kc.KERF_OVERRIDE_MAX, self._material_kerf))
+            self._kerf_width = self._kerf_override
+        else:
+            self._kerf_width = self._material_kerf
+        self._refresh_kerf_ui()
+        self._refresh_mat_meta()
+        self._recompute()
+
+    def _step_kerf(self, delta: float) -> None:
+        if not self._kerf_override_on:
+            return
+        step = kc.KERF_OVERRIDE_STEP
+        v = round((self._kerf_override + delta) / step) * step
+        self._kerf_override = max(0.0, min(kc.KERF_OVERRIDE_MAX, round(v, 4)))
+        self._kerf_width = self._kerf_override
+        self._refresh_kerf_ui()
+        self._refresh_mat_meta()
+        self._recompute()
+
     def _refresh_mat_meta(self) -> None:
         data = self.mat_combo.currentData()
+        kerf_txt = f"Kerf {self._fmt_kerf(self._kerf_width)}"
+        if self._kerf_override_on:
+            kerf_txt += " (override)"
         if data:
             _, _, spd = data
-            spd_txt = f"   Speed {int(round(spd))} mm/min" if spd > 0 else ""
-            self.mat_meta.setText(f"Kerf {self._kerf_width:.2f} mm{spd_txt}")
+            if spd > 0:
+                spd_txt = f"   Speed {spd / 25.4:.1f} in/min" if self._inch_file else f"   Speed {int(round(spd))} mm/min"
+            else:
+                spd_txt = ""
+            self.mat_meta.setText(f"{kerf_txt}{spd_txt}")
         else:
-            self.mat_meta.setText(f"Kerf {self._kerf_width:.2f} mm")
+            self.mat_meta.setText(kerf_txt)
 
     def _on_material_changed(self, idx: int) -> None:
         data = self.mat_combo.itemData(idx)
@@ -998,7 +1171,11 @@ class CutSetupDialog(QDialog):
             return
         mnum, mkerf, _ = data
         self._selected_mat_num = mnum
+        self._material_kerf = float(mkerf)
+        self._kerf_override_on = False
+        self._kerf_override = float(mkerf)
         self._kerf_width = float(mkerf)
+        self._refresh_kerf_ui()
         if not self._lead_in_manual:
             self._lead_in_len = self._default_lead_in()
             self.li_val_lbl.setText(f"{self._lead_in_len:.1f} mm")
@@ -1070,7 +1247,9 @@ class CutSetupDialog(QDialog):
     def _recompute(self) -> None:
         self._result = kc.process_gcode(
             self._raw_gcode,
-            kerf_width=self._kerf_width,
+            # Material kerf; an active override is passed separately so the
+            # output comment can name the material value.
+            kerf_width=self._material_kerf,
             lead_in_len=self._lead_in_len,
             lead_in_style=self._lead_in_style,
             lead_out_len=self._lead_out_len,
@@ -1081,6 +1260,7 @@ class CutSetupDialog(QDialog):
             placements=self._placements,
             marking_style=self._marking_style,
             material_num=self._selected_mat_num,
+            **({"kerf_override": self._kerf_override} if self._kerf_override_on else {}),
         )
         self.canvas.set_result(self._result)
         self._refresh_marking_info()
@@ -1101,11 +1281,66 @@ class CutSetupDialog(QDialog):
             parts.append(f"{mg_c} mark argon")
         self.counts_lbl.setText("  ".join(parts))
 
+    def _target_screen(self):
+        """Screen QtPlasmaC is on (parent window), else this window's screen."""
+        scr = None
+        try:
+            pw = self.parentWidget()
+            if pw is not None:
+                top = pw.window()
+                hnd = top.windowHandle()
+                scr = hnd.screen() if hnd is not None else None
+                if scr is None and hasattr(top, "screen"):
+                    scr = top.screen()
+        except Exception:
+            scr = None
+        if scr is None:
+            try:
+                scr = self.screen()
+            except Exception:
+                scr = None
+        if scr is None:
+            scr = QApplication.primaryScreen()
+        return scr
+
+    def show_full_screen_on_parent(self) -> None:
+        scr = self._target_screen()
+        if scr is not None:
+            self.setGeometry(scr.geometry())
+            hnd = self.windowHandle()
+            if hnd is not None:
+                try:
+                    hnd.setScreen(scr)
+                except Exception:
+                    pass
+        self.showFullScreen()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.show_full_screen_on_parent()
+
+    def _return_focus(self) -> None:
+        pw = self.parentWidget()
+        if pw is None:
+            return
+        try:
+            top = pw.window()
+            top.activateWindow()
+            top.raise_()
+        except Exception:
+            pass
+
+    def done(self, result: int) -> None:
+        super().done(result)
+        self._return_focus()
+
     def get_settings(self) -> dict:
         return {
             "material_num": self._selected_mat_num,
             "material_name": self.mat_combo.currentText(),
             "kerf_width": self._kerf_width,
+            "material_kerf": self._material_kerf,
+            "kerf_override": self._kerf_override if self._kerf_override_on else None,
             "lead_in_len": self._lead_in_len,
             "lead_in_manual": self._lead_in_manual,
             "lead_in_style": self._lead_in_style,
@@ -1139,6 +1374,10 @@ class KerfController:
         # Per-file lead-in the operator set by hand in CUT SETUP (APPLY). Files not
         # listed use the material rule: greater of 5 mm and material thickness.
         self._lead_in_by_file: Dict[str, float] = {}
+        # Kerf override from CUT SETUP, this job only: kept in memory and in the
+        # /tmp state file for custom_filter.py. Never written to prefs or materials.
+        self._kerf_override_by_file: Dict[str, float] = {}
+        self._kerf_override_mat: Optional[int] = None
         self._suppress_next_dialog = False
         self._user_open = False
         self._internal_reload = False
@@ -1250,6 +1489,7 @@ class KerfController:
         except Exception:
             active_mid = ""
         state = {
+            "kerf_override_by_file": {f: float(v) for f, v in self._kerf_override_by_file.items()},
             "machine_id": active_mid,
             "kerf_width": kerf,
             "material_num": cur_num,
@@ -1423,6 +1663,11 @@ class KerfController:
         if user_open:
             self._suppress_next_dialog = False
             show = True
+            # A deliberate open starts a new job: drop any kerf override.
+            if self._kerf_override_by_file:
+                self._kerf_override_by_file.clear()
+                self._kerf_override_mat = None
+                self._sync_state_file()
         elif self._suppress_next_dialog:
             self._suppress_next_dialog = False
             return
@@ -1487,8 +1732,10 @@ class KerfController:
                 overrides=self._overrides_by_file.get(path, {}),
                 placements=self._placements_by_file.get(path, {}),
                 marking_style=self.marking_style,
+                kerf_override=self._kerf_override_by_file.get(path),
                 parent=self.h.w,
             )
+            dlg.show_full_screen_on_parent()
             if dlg.exec_() == QDialog.Accepted and self._is_idle():
                 cfg = dlg.get_settings()
                 if cfg.get("lead_in_manual"):
@@ -1503,6 +1750,11 @@ class KerfController:
                 self._placements_by_file[path] = {
                     int(k): (float(v[0]), float(v[1])) for k, v in cfg.get("placements", {}).items()
                 }
+                if cfg.get("kerf_override") is not None:
+                    self._kerf_override_by_file = {path: float(cfg["kerf_override"])}
+                    self._kerf_override_mat = int(cfg["material_num"])
+                else:
+                    self._kerf_override_by_file.pop(path, None)
                 self._save_prefs()
 
                 # Select chosen material in QtPlasmaC if changed
@@ -1569,6 +1821,13 @@ class KerfController:
 
         kerf = self._live_kerf()
         mat_changed = self._synced_mat_num is not None and cur_mat_num != self._synced_mat_num
+        if (self._kerf_override_by_file and self._kerf_override_mat is not None
+                and cur_mat_num != self._kerf_override_mat):
+            # Changing the material clears the kerf override. An override applied
+            # together with a material change in CUT SETUP belongs to that material.
+            self._kerf_override_by_file.clear()
+            self._kerf_override_mat = None
+            self._sync_state_file()
         if mat_changed and not (self._active_file and self._active_has_marks):
             self._sync_state_file()
             mat_changed = False

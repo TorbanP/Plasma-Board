@@ -124,6 +124,16 @@ try:
             except Exception:
                 _ar_profile = None
 
+            # CUT SETUP kerf override for this job only (kept in the /tmp state
+            # file, never in prefs or the material file). Keyed by the file path.
+            _ar_kerf_ovr = None
+            _ar_all_ko = _ar_state.get("kerf_override_by_file", {})
+            if isinstance(_ar_all_ko, dict) and _ar_real_in in _ar_all_ko:
+                try:
+                    _ar_kerf_ovr = float(_ar_all_ko[_ar_real_in])
+                except Exception:
+                    _ar_kerf_ovr = None
+
             _ar_res = _ar_kc.process_gcode(
                 _ar_raw,
                 kerf_width=float(_ar_kerf),
@@ -138,6 +148,7 @@ try:
                 **({"marking_style": str(_ar_state.get("marking_style", "light"))} if "marking_style" in _ar_kc.process_gcode.__code__.co_varnames else {}),
                 **({"material_num": _ar_mat_num} if "material_num" in _ar_kc.process_gcode.__code__.co_varnames else {}),
                 **({"machine_profile": _ar_profile} if (_ar_profile is not None and "machine_profile" in _ar_kc.process_gcode.__code__.co_varnames) else {}),
+                **({"kerf_override": _ar_kerf_ovr} if (_ar_kerf_ovr is not None and "kerf_override" in _ar_kc.process_gcode.__code__.co_varnames) else {}),
             )
 
             _ar_out_file = _ar_os.path.join(self.tmpPath, "arcrunner_kerf_filtered.ngc")
