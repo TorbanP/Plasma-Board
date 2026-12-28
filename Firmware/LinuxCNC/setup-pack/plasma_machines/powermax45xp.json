@@ -5,7 +5,7 @@
   "short_name": "45XP",
   "manufacturer": "Hypertherm",
   "manual": "Operator Manual 809240",
-  "material_file": "qtplasmac-metric_material.cfg",
+  "material_file": "powermax45xp_material.cfg",
   "amperage": {
     "min": 10,
     "max": 45,

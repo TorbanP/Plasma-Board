@@ -1556,6 +1556,9 @@ def generate_gcode(plans: List[CutPlan], kerf_width: float,
     prev_tag: str = ""
 
     # 1. DIMPLE layer: all spots first, before any marking or cutting.
+    if dimples and (_pm is not None and not _pm.has_dimple(machine_profile)):
+        lines.append("; DIMPLE layer skipped: active plasma machine profile has no dimple chart.")
+        dimples = []
     if dimples:
         for n, c in enumerate(sorted(dimples, key=lambda c: c.orig_index), 1):
             cx, cy = dimple_center(c)
@@ -1724,6 +1727,12 @@ def process_gcode(
     marks_air = [c for c in contours if c.role == "mark_air"]
     marks_argon = [c for c in contours if c.role == "mark_argon"]
     cut_contours = [c for c in contours if not is_non_cut(c)]
+
+    if dimples and _pm is not None and not _pm.has_dimple(machine_profile):
+        warnings.append(
+            "DIMPLE layer skipped: active plasma machine profile has no dimple chart."
+        )
+        dimples = []
 
     for gas, grp in (("air", marks_air), ("argon", marks_argon)):
         if grp and marking_settings_for_material(

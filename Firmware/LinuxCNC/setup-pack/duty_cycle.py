@@ -12,20 +12,35 @@
 #  100% @ 32 A  (continuous)
 try:
     import plasma_machine as _pm
-    _dc_spec = _pm.duty_cycle_spec()
-    CUTTER_NAME = _dc_spec['cutter_name']
-    WINDOW_SEC = _dc_spec['window_sec']
-    DEFAULT_AMPS = _dc_spec['default_amps']
-    DUTY_RATINGS = _dc_spec['ratings']
 except Exception:
-    CUTTER_NAME = 'Hypertherm Powermax 45XP'
-    WINDOW_SEC = 600.0            # 10-minute rolling window (seconds)
-    DEFAULT_AMPS = 45.0           # Conservative fallback if CUT_AMPS is missing/invalid
-    DUTY_RATINGS = (
-        (32.0, 1.00),             # (amps, duty_fraction) sorted ascending by amps
-        (41.0, 0.60),
-        (45.0, 0.50),
-    )
+    _pm = None
+
+CUTTER_NAME = 'Hypertherm Powermax 45XP'
+WINDOW_SEC = 600.0            # 10-minute rolling window (seconds)
+DEFAULT_AMPS = 45.0           # Conservative fallback if CUT_AMPS is missing/invalid
+DUTY_RATINGS = (
+    (32.0, 1.00),             # (amps, duty_fraction) sorted ascending by amps
+    (41.0, 0.60),
+    (45.0, 0.50),
+)
+
+
+def reload_profile(profile=None):
+    """Refresh module duty-cycle rating globals from the active machine profile."""
+    global CUTTER_NAME, WINDOW_SEC, DEFAULT_AMPS, DUTY_RATINGS
+    if _pm is None:
+        return
+    try:
+        spec = _pm.duty_cycle_spec(profile)
+        CUTTER_NAME = spec['cutter_name']
+        WINDOW_SEC = spec['window_sec']
+        DEFAULT_AMPS = spec['default_amps']
+        DUTY_RATINGS = spec['ratings']
+    except Exception:
+        pass
+
+
+reload_profile()
 
 # Extra seconds added to each estimated cut for arc-establish + pierce-to-cut Z move
 # while the arc is already lit.
@@ -52,7 +67,11 @@ import tempfile
 import time
 
 
-def duty_for_amps(amps, ratings=DUTY_RATINGS, default_amps=DEFAULT_AMPS):
+def duty_for_amps(amps, ratings=None, default_amps=None):
+    if ratings is None:
+        ratings = DUTY_RATINGS
+    if default_amps is None:
+        default_amps = DEFAULT_AMPS
     """Return conservative duty-cycle fraction (0..1) for the given amperage.
 
     Between rated points, uses the next higher rated point's lower duty cycle.
@@ -94,8 +113,8 @@ def format_mmss_floor(seconds):
 class RollingWindowTracker:
     """Tracks arc-on intervals [start_wall, end_wall] over a rolling window."""
 
-    def __init__(self, window_sec=WINDOW_SEC, history_path=None):
-        self.window_sec = float(window_sec)
+    def __init__(self, window_sec=None, history_path=None):
+        self.window_sec = float(WINDOW_SEC if window_sec is None else window_sec)
         self.history_path = history_path
         self.intervals = []          # completed [start_wall, end_wall] pairs
         self._active_start_wall = None
@@ -729,6 +748,26 @@ class DutyCycleController:
     def _log(self, msg):
         try:
             self.status.emit('update-machine-log', msg, 'TIME')
+        except Exception:
+            pass
+
+    def reload_profile(self, profile=None):
+        """Reload duty-cycle ratings and window from the active machine profile."""
+        reload_profile(profile)
+        try:
+            env_win = os.environ.get('ARCRUNNER_DUTY_WINDOW_SEC')
+            win_sec = float(env_win) if env_win else WINDOW_SEC
+            if win_sec <= 0:
+                win_sec = WINDOW_SEC
+        except Exception:
+            win_sec = WINDOW_SEC
+        self.tracker.window_sec = float(win_sec)
+        self._file_key = None
+        self._cuts = None
+        self._last_ui_key = None
+        self._last_ui = None
+        try:
+            self.tick()
         except Exception:
             pass
 

@@ -125,6 +125,39 @@ _RE_MAT_HEADER = re.compile(r'^;\s*Material:\s*(.+)$', re.IGNORECASE)
 _RE_KV = re.compile(r'([a-z_]+)=([^\s]+)', re.IGNORECASE)
 
 
+def reload_profile(profile=None):
+    """Refresh module consumable/wear globals from the active machine profile."""
+    global _DEFAULT_PROFILE, WEAR_TORCH_HOURS, WEAR_PIERCE_LIMIT
+    global CONSUMABLE_SET_ORDER, CONSUMABLE_SETS
+    if _pm is None:
+        return
+    try:
+        p = profile if profile is not None else _pm.load_machine_profile()
+        _DEFAULT_PROFILE = p
+        WEAR_TORCH_HOURS, WEAR_PIERCE_LIMIT = _pm.wear_limits(p)
+        CONSUMABLE_SET_ORDER = _pm.consumable_set_order(p)
+        CONSUMABLE_SETS = _pm.consumable_sets(p)
+    except Exception:
+        pass
+
+
+def _fallback_consumable_set():
+    sets = _pm.consumable_sets(_active_profile()) if _pm is not None else CONSUMABLE_SETS
+    if sets:
+        order = _pm.consumable_set_order(_active_profile()) if _pm is not None else CONSUMABLE_SET_ORDER
+        for sid in order:
+            if sid in sets:
+                return sets[sid]
+        return next(iter(sets.values()))
+    return {
+        'id': 'default',
+        'name': 'Default Tip',
+        'nozzle': 'unknown',
+        'parts_line1': 'See machine manual',
+        'parts_line2': '',
+    }
+
+
 def _active_profile():
     if _pm is not None:
         try:
@@ -188,10 +221,10 @@ def material_metal(material_name):
     return 'mild_steel'
 
 
-def required_cutting_set(material_name):
-    """Derive cutting consumable set ('finecut' or 'std_45a') from material name."""
+def required_cutting_set(material_name, cut_amps=None):
+    """Derive cutting consumable set from material name and/or cut amps."""
     if _pm is not None:
-        return _pm.required_cutting_set(material_name, _active_profile())
+        return _pm.required_cutting_set(material_name, _active_profile(), cut_amps=cut_amps)
     u = (material_name or '').upper()
     if 'FINECUT' in u or 'FINE CUT' in u:
         return 'finecut'
@@ -254,10 +287,11 @@ def _make_cut_phase(material_name='', cut_amps=None, count=0, first_line=0, last
     if isinstance(p, dict):
         mode = str((p.get('modes') or {}).get('cut') or 'Cut')
         gas = str(p.get('default_cut_gas') or 'air').lower()
+    amps_val = parse_cut_amps(material_name, cut_amps)
     return {
         'kind': 'cut',
         'label': 'Cutting',
-        'set_id': required_cutting_set(material_name),
+        'set_id': required_cutting_set(material_name, cut_amps=amps_val),
         'mode': mode,
         'gas': gas,
         'amps': parse_cut_amps(material_name, cut_amps),
@@ -736,7 +770,7 @@ def _hm(seconds):
 
 def _format_phase_setup_text(phase, next_phase=None, show_gas=False):
     """Build monospace setup block text for a phase (consumables, mode, gas, amps)."""
-    cs = consumable_set_info(phase['set_id']) or CONSUMABLE_SETS['std_45a']
+    cs = consumable_set_info(phase['set_id']) or _fallback_consumable_set()
     short_m = _machine_short_name()
     gas_str = _gas_label(phase.get('gas', 'air'))
     lines = [
@@ -763,7 +797,7 @@ def _format_phase_setup_text(phase, next_phase=None, show_gas=False):
     elif phase.get('material_name'):
         lines.append('Material:     {}'.format(phase['material_name']))
     if next_phase is not None:
-        ncs = consumable_set_info(next_phase['set_id']) or CONSUMABLE_SETS['std_45a']
+        ncs = consumable_set_info(next_phase['set_id']) or _fallback_consumable_set()
         ngas = _gas_label(next_phase.get('gas', 'air'))
         same_setup = (
             phase['set_id'] == next_phase['set_id']
@@ -967,14 +1001,24 @@ class TipChangeController:
             return False
 
     # ------------------------------------------------- installed consumable set
+    def _installed_set_pref_key(self):
+        return '{} {}'.format(PREF_INSTALLED_SET, _machine_id())
+
     def installed_set(self):
-        """Return installed consumable set id ('std_45a'|'finecut'|'marking') or ''."""
+        """Return installed consumable set id for the active machine, or ''."""
         try:
             p = self._prefs()
-            if p is not None and self._pref_has(p, PREF_INSTALLED_SET):
-                val = str(p.getpref(PREF_INSTALLED_SET, '', str, PREFS_SECTION) or '').strip()
-                if val in CONSUMABLE_SETS:
-                    return val
+            if p is not None:
+                pk = self._installed_set_pref_key()
+                if self._pref_has(p, pk):
+                    val = str(p.getpref(pk, '', str, PREFS_SECTION) or '').strip()
+                    if val in CONSUMABLE_SETS:
+                        return val
+                # Backward compatibility for existing Powermax 45XP installs
+                if _machine_id() == 'powermax45xp' and self._pref_has(p, PREF_INSTALLED_SET):
+                    val = str(p.getpref(PREF_INSTALLED_SET, '', str, PREFS_SECTION) or '').strip()
+                    if val in CONSUMABLE_SETS:
+                        return val
         except Exception:
             pass
         return ''
@@ -994,7 +1038,9 @@ class TipChangeController:
         try:
             p = self._prefs()
             if p is not None:
-                p.putpref(PREF_INSTALLED_SET, set_id, str, PREFS_SECTION)
+                p.putpref(self._installed_set_pref_key(), set_id, str, PREFS_SECTION)
+                if _machine_id() == 'powermax45xp':
+                    p.putpref(PREF_INSTALLED_SET, set_id, str, PREFS_SECTION)
         except Exception:
             pass
         if prev_id != set_id:
@@ -1011,6 +1057,26 @@ class TipChangeController:
     def _set_pref_key(self, set_id, stat_name):
         return 'Set {} {} {}'.format(_machine_id(), set_id, stat_name)
 
+    def flush_before_switch(self):
+        """Flush live HAL counters to the outgoing machine's active set before switching."""
+        try:
+            self._absorb_pin_deltas()
+            self._persist_set_totals()
+        except Exception:
+            pass
+
+    def reload_profile(self, profile=None):
+        """Reload consumable sets, wear limits, and per-set totals for a new machine profile."""
+        reload_profile(profile)
+        self._init_per_set_totals()
+        self._wear_last_text = None
+        self._wear_last_mode = None
+        self._wear_tripped = False
+        try:
+            self._update_wear()
+        except Exception:
+            pass
+
     def _empty_totals(self):
         return {key: (0 if kind == 'int' else 0.0) for key, _n, _pin, _sk, kind in CONSUMABLE_STATS}
 
@@ -1022,6 +1088,7 @@ class TipChangeController:
         except Exception:
             p = None
 
+        self._set_totals = {}
         for sid in CONSUMABLE_SET_ORDER:
             self._set_totals[sid] = self._empty_totals()
 
@@ -1042,7 +1109,7 @@ class TipChangeController:
                         except Exception:
                             pass
 
-            if not migrated:
+            if not migrated and _machine_id() == 'powermax45xp':
                 target_sid = self._effective_tracking_set()
                 has_any_per_set = any(
                     self._set_totals[sid][k] > 0
@@ -1458,7 +1525,7 @@ class TipChangeController:
         from PyQt5.QtCore import Qt
         from PyQt5.QtWidgets import QLabel
 
-        req = consumable_set_info(required_set_id) or CONSUMABLE_SETS['std_45a']
+        req = consumable_set_info(required_set_id) or _fallback_consumable_set()
         inst = consumable_set_info(installed_id)
         if inst is None:
             w = QLabel(

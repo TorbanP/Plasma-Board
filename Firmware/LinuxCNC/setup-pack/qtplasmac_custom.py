@@ -595,6 +595,28 @@ except Exception:
     pass
 # ---- end ArcRunner hide the VM realtime-delay popup ----
 
+# ---- ArcRunner plasma machine selector ----
+# Loads MachineSelectorController from machine_selector.py BEFORE duty_cycle,
+# tip_change, and kerf_review so the saved active machine profile in PREFS is
+# already active when those controllers initialize.
+# Adds the PLASMA MACHINE button in SETTINGS -> UTILITIES above SET OFFSETS.
+# user_periodic.py calls self.arcrunnerMachineSelector.tick() every ~100 ms.
+try:
+    import os as _ar_ms_os
+    import sys as _ar_ms_sys
+    _ar_ms_dir = getattr(self.PATHS, 'CONFIGPATH', '') or _ar_ms_os.getcwd()
+    if _ar_ms_dir and _ar_ms_dir not in _ar_ms_sys.path:
+        _ar_ms_sys.path.insert(0, _ar_ms_dir)
+    import machine_selector as _ar_ms_mod
+    self.arcrunnerMachineSelector = _ar_ms_mod.MachineSelectorController(self, STATUS, linuxcnc)
+except Exception as _ar_ms_err:
+    self.arcrunnerMachineSelector = None
+    try:
+        STATUS.emit('update-machine-log', 'Plasma machine selector init error: {}'.format(_ar_ms_err), 'TIME')
+    except Exception:
+        pass
+# ---- end ArcRunner plasma machine selector ----
+
 # ---- ArcRunner plasma duty-cycle limiter ----
 # Creates qtplasmac.duty_hold (HAL_BIT OUT) and initializes DutyCycleController
 # from duty_cycle.py. user_periodic.py calls self.arcrunnerDuty.tick() every ~100 ms.

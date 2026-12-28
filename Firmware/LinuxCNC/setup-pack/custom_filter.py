@@ -109,6 +109,21 @@ try:
                 except Exception:
                     _ar_mat_num = 0
 
+            _ar_profile = None
+            try:
+                import plasma_machine as _ar_pm
+                _ar_pm.clear_cache()
+                _ar_mid = str(_ar_state.get("machine_id") or "").strip() or None
+                if _ar_mid:
+                    try:
+                        _ar_profile = _ar_pm.load_machine_profile(machine_id=_ar_mid, config_dir=DIR)
+                    except Exception:
+                        _ar_profile = _ar_pm.load_machine_profile(config_dir=DIR)
+                else:
+                    _ar_profile = _ar_pm.load_machine_profile(config_dir=DIR)
+            except Exception:
+                _ar_profile = None
+
             _ar_res = _ar_kc.process_gcode(
                 _ar_raw,
                 kerf_width=float(_ar_kerf),
@@ -122,6 +137,7 @@ try:
                 **({"placements": _ar_file_pl} if "placements" in _ar_kc.process_gcode.__code__.co_varnames else {}),
                 **({"marking_style": str(_ar_state.get("marking_style", "light"))} if "marking_style" in _ar_kc.process_gcode.__code__.co_varnames else {}),
                 **({"material_num": _ar_mat_num} if "material_num" in _ar_kc.process_gcode.__code__.co_varnames else {}),
+                **({"machine_profile": _ar_profile} if (_ar_profile is not None and "machine_profile" in _ar_kc.process_gcode.__code__.co_varnames) else {}),
             )
 
             _ar_out_file = _ar_os.path.join(self.tmpPath, "arcrunner_kerf_filtered.ngc")

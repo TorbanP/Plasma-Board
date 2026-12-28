@@ -1,0 +1,167 @@
+{
+  "schema_version": 1,
+  "id": "primeweld_cut60",
+  "name": "PrimeWeld CUT60",
+  "short_name": "CUT60",
+  "manufacturer": "PrimeWeld",
+  "manual": "PrimeWeld CUT60 User Manual GEN4",
+  "material_file": "primeweld_cut60_material.cfg",
+  "amperage": {
+    "min": 20,
+    "max": 60,
+    "default_cut": 60
+  },
+  "supported_gases": {
+    "air": {
+      "id": "air",
+      "name": "Air"
+    }
+  },
+  "default_cut_gas": "air",
+  "modes": {
+    "cut": "Expanded Metal (CNC recommended)",
+    "standard_cut": "Cut (long continuous runs)",
+    "gouge": "Gouge (25-60 A, 240 V)"
+  },
+  "wear_limits": {
+    "torch_hours": 3,
+    "pierce_count": 0
+  },
+  "duty_cycle": {
+    "window_sec": 600,
+    "default_amps": 60,
+    "ratings": [
+      [
+        46,
+        1
+      ],
+      [
+        60,
+        0.6
+      ]
+    ]
+  },
+  "consumable_set_order": [
+    "tip_0_6",
+    "tip_0_8",
+    "tip_0_9",
+    "tip_1_0",
+    "tip_1_1"
+  ],
+  "default_cutting_set": "tip_1_1",
+  "cutting_set_rules": [
+    {
+      "max_amps": 20,
+      "set_id": "tip_0_6"
+    },
+    {
+      "max_amps": 30,
+      "set_id": "tip_0_8"
+    },
+    {
+      "max_amps": 40,
+      "set_id": "tip_0_9"
+    },
+    {
+      "max_amps": 50,
+      "set_id": "tip_1_0"
+    },
+    {
+      "max_amps": 60,
+      "set_id": "tip_1_1"
+    }
+  ],
+  "consumable_sets": {
+    "tip_0_6": {
+      "id": "tip_0_6",
+      "name": "0.6 mm Tip (20 A)",
+      "nozzle": "0.6 mm",
+      "shield": "DRAG-SHIELD-1PC / cup",
+      "cap": "cut60 Gray cups 5 pc",
+      "electrode": "CUT60-10-PC-ELECTRODES",
+      "swirl": "DIFFUSER KIT/2PC",
+      "parts_line1": "0.6 mm Tip (SKU: CUT60 0.6 TIPS ONLY 10PACK)",
+      "parts_line2": "IPT60/PTM-60: Electrode CUT60-10-PC-ELECTRODES  |  Swirl DIFFUSER KIT/2PC"
+    },
+    "tip_0_8": {
+      "id": "tip_0_8",
+      "name": "0.8 mm Tip (30 A)",
+      "nozzle": "0.8 mm",
+      "shield": "DRAG-SHIELD-1PC / cup",
+      "cap": "cut60 Gray cups 5 pc",
+      "electrode": "CUT60-10-PC-ELECTRODES",
+      "swirl": "DIFFUSER KIT/2PC",
+      "parts_line1": "0.8 mm Tip (SKU: CUT60 0.8 TIPS ONLY 10PACK-2)",
+      "parts_line2": "IPT60/PTM-60: Electrode CUT60-10-PC-ELECTRODES  |  Swirl DIFFUSER KIT/2PC"
+    },
+    "tip_0_9": {
+      "id": "tip_0_9",
+      "name": "0.9 mm Tip (40 A)",
+      "nozzle": "0.9 mm",
+      "shield": "DRAG-SHIELD-1PC / 15PC-SHIELDED 40 AMP 0.9",
+      "cap": "cut60 Gray cups 5 pc",
+      "electrode": "CUT60-10-PC-ELECTRODES",
+      "swirl": "DIFFUSER KIT/2PC",
+      "parts_line1": "0.9 mm Tip (CUT60 0.9 TIPS ONLY 10PACK-3 / 15PC-SHIELDED 40 AMP 0.9)",
+      "parts_line2": "IPT60/PTM-60: Electrode CUT60-10-PC-ELECTRODES  |  Swirl DIFFUSER KIT/2PC"
+    },
+    "tip_1_0": {
+      "id": "tip_1_0",
+      "name": "1.0 mm Tip (45-50 A)",
+      "nozzle": "1.0 mm",
+      "shield": "DRAG-SHIELD-1PC / 15PC-SHIELDED 50 AMP 1.0",
+      "cap": "cut60 Gray cups 5 pc",
+      "electrode": "CUT60-10-PC-ELECTRODES",
+      "swirl": "DIFFUSER KIT/2PC",
+      "parts_line1": "1.0 mm Tip (CUT60 1.0 TIPS ONLY 10PACK-4 / 15PC-SHIELDED 50 AMP 1.0)",
+      "parts_line2": "IPT60/PTM-60: Electrode CUT60-10-PC-ELECTRODES  |  Swirl DIFFUSER KIT/2PC"
+    },
+    "tip_1_1": {
+      "id": "tip_1_1",
+      "name": "1.1 mm Tip (55-60 A)",
+      "nozzle": "1.1 mm",
+      "shield": "DRAG-SHIELD-1PC / 15PC-SHIELDED 60 AMP 1.1",
+      "cap": "cut60 Gray cups 5 pc",
+      "electrode": "CUT60-10-PC-ELECTRODES",
+      "swirl": "DIFFUSER KIT/2PC",
+      "parts_line1": "1.1 mm Tip (CUT60 1.1 TIPS ONLY 10PACK-5 / 15PC-SHIELDED 60 AMP 1.1)",
+      "parts_line2": "IPT60/PTM-60: Electrode CUT60-10-PC-ELECTRODES  |  Swirl DIFFUSER KIT/2PC"
+    }
+  },
+  "dimple": null,
+  "marking": null,
+  "air_pressure": {
+    "unit": "psi",
+    "note": "manual rear regulator, check SET AIR display",
+    "by_amps": [
+      [
+        20,
+        55
+      ],
+      [
+        30,
+        55
+      ],
+      [
+        40,
+        55
+      ],
+      [
+        45,
+        60
+      ],
+      [
+        50,
+        65
+      ],
+      [
+        55,
+        70
+      ],
+      [
+        60,
+        75
+      ]
+    ]
+  }
+}

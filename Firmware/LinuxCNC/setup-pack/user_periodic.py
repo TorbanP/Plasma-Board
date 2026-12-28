@@ -976,3 +976,12 @@ try:
 except Exception:
     pass
 # ---- end ArcRunner per-axis GO buttons ----
+
+# ---- ArcRunner plasma machine selector ----
+# Keeps the PLASMA MACHINE button (SETTINGS -> UTILITIES) enabled only while idle.
+try:
+    if getattr(self, 'arcrunnerMachineSelector', None) is not None:
+        self.arcrunnerMachineSelector.tick()
+except Exception:
+    pass
+# ---- end ArcRunner plasma machine selector ----

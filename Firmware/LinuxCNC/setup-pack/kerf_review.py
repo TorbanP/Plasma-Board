@@ -1247,7 +1247,14 @@ class KerfController:
             fpath: {str(k): v for k, v in d.items()}
             for fpath, d in self._overrides_by_file.items()
         }
+        active_mid = ""
+        try:
+            import plasma_machine as _kr_pm
+            active_mid = str(_kr_pm.load_machine_profile().get("id") or "")
+        except Exception:
+            active_mid = ""
         state = {
+            "machine_id": active_mid,
             "kerf_width": kerf,
             "material_num": cur_num,
             "material_name": cur_name,
@@ -1278,6 +1285,14 @@ class KerfController:
             prefs.putpref("Marking style", self.marking_style, str, self.PREF_SECTION)
         except Exception:
             pass
+
+    def reload_profile(self, profile=None) -> None:
+        """Sync kerf state file with the newly selected machine and reload loaded G-code."""
+        self._sync_state()
+        self._pending_reload_at = None
+        self._reload_when_idle = False
+        if self._active_file and self._is_idle():
+            self._reload_program(suppress_dialog=True)
 
     def _reload_program(self, suppress_dialog: bool) -> None:
         """Reload the loaded program through QtPlasmaC without reopening CUT SETUP."""
