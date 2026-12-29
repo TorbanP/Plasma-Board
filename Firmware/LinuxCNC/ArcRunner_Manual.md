@@ -369,12 +369,12 @@ When no program is loaded, the preview shows the whole table whatever view is se
 
 The unused **`OHMIC PROBE`** checkbox is hidden by the ArcRunner theme, because this table probes with the mechanical float switch. The **Override Jog** checkbox is not on `MAIN`; it is on the `SETTINGS` tab.
 
-#### 4.1.5 BUTTONS Panel: EDIT, MDI and the User Buttons
+#### 4.1.5 BUTTONS Panel: EDIT G-CODE, MDI and the User Buttons
 
 :::side-layout buttons
-![BUTTONS Panel in TORCH MODE: EDIT, MDI, and All 18 Panel User Buttons from FULL SCREEN / EXIT Through G-CODE REF / CALC](v25-work/btn_live_crop.png)
+![BUTTONS Panel in TORCH MODE: EDIT G-CODE, MDI, and All 18 Panel User Buttons from FULL SCREEN / EXIT Through G-CODE REF / CALC](v25-work/btn_live_crop.png)
 
-**`EDIT`** opens the G-code editor for the loaded program. **`MDI`** opens Manual Data Input: an entry box and the MDI history appear over the G-code listing so you can type a command. While MDI is open the button reads **`MDI CLOSE`**.
+**`EDIT G-CODE`** (shown on two lines, `EDIT` / `G-CODE`) opens the G-code editor for the loaded program. While the editor is open the button reads **`EDIT CLOSE`**. **`MDI`** opens Manual Data Input: an entry box and the MDI history appear over the G-code listing so you can type a command. While MDI is open the button reads **`MDI CLOSE`**.
 
 Below them are **18 user buttons in 9 rows of 2** (slots 1–16 and 19–20), plus **2 user buttons in the DRO top bar** (slots 17–18)—filling all **20 `[BUTTONS]` slots** installed by `setup-pack/install-pack.sh`. QtPlasmaC stores them in **`<machine>.prefs`** (for example `qtplasmac-metric.prefs`) under **`[BUTTONS]`** as `n Name` / `n Code` pairs. Close ArcRunner before editing that file by hand, because QtPlasmaC rewrites it on exit. With tool tips on, hovering over a button shows a short description.
 

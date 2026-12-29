@@ -456,6 +456,22 @@ except Exception:
     pass
 # ---- end ArcRunner BUTTONS panel ----
 
+# ---- ArcRunner EDIT button label ----
+# The stock EDIT button at the top of the BUTTONS panel (file_edit, next to MDI)
+# is relabelled "EDIT\nG-CODE" so it is clear it opens the G-code editor.
+# QtPlasmaC rewrites that label itself in preview_stack_changed(): it sets
+# "EDIT\nCLOSE" while the editor is open and "EDIT" whenever the preview goes
+# back to any other view. So the label is checked on every periodic tick (about
+# every 100 ms) and put back when QtPlasmaC has reset it to "EDIT". While the
+# editor is open the stock "EDIT\nCLOSE" is left alone.
+try:
+    _fe = self.w['file_edit']
+    if _fe.text() == 'EDIT':
+        _fe.setText('EDIT\nG-CODE')
+except Exception:
+    pass
+# ---- end ArcRunner EDIT button label ----
+
 
 # ---- ArcRunner GOTO HOME in the DRO top bar ----
 # QtPlasmaC runs user_periodic.py about every 100 ms, inside the screen.

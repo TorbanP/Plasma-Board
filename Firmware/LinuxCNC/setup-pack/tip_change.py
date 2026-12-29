@@ -719,8 +719,8 @@ def analyze_program_phases(gcode_path, material_name='', cut_amps=None):
 
 DIALOG_QSS = '''
 QDialog#arcrunner_tip_dialog {
-    background-color: #050906;
-    border: 2px solid #5cff8d;
+    background-color: #0A0F0D;
+    border: 2px solid #00FF66;
 }
 QDialog#arcrunner_tip_dialog QLabel {
     color: #5cff8d;
@@ -840,26 +840,30 @@ QDialog#arcrunner_tip_dialog QPushButton#arcrunner_tip_choice:checked {
     border: 2px solid #b9ffd6;
 }
 QDialog#arcrunner_tip_dialog QPushButton#arcrunner_tip_motion {
-    color: #ffd070;
-    background-color: #1f1606;
-    border: 2px solid #ffb020;
+    color: #0A0F0D;
+    background-color: #FFB000;
+    border: 2px solid #FFB000;
     min-height: 60px;
 }
 QDialog#arcrunner_tip_dialog QPushButton#arcrunner_tip_motion:disabled {
     color: #6b5426;
-    background-color: #0d0a04;
+    background-color: #3a2c0c;
     border: 2px solid #4a3815;
 }
 QDialog#arcrunner_tip_dialog QPushButton#arcrunner_tip_motion:hover {
-    color: #ffe3a3;
-    background-color: #2e2009;
-    border: 2px solid #ffc95c;
+    color: #0A0F0D;
+    background-color: #FFC233;
+    border: 2px solid #FFC233;
 }
-QDialog#arcrunner_tip_dialog QPushButton#arcrunner_tip_motion:focus,
+QDialog#arcrunner_tip_dialog QPushButton#arcrunner_tip_motion:focus {
+    color: #0A0F0D;
+    background-color: #FFB000;
+    border: 3px solid #FFF1CC;
+}
 QDialog#arcrunner_tip_dialog QPushButton#arcrunner_tip_motion:pressed {
-    color: #050906;
-    background-color: #ffb020;
-    border: 2px solid #ffe3a3;
+    color: #0A0F0D;
+    background-color: #CC8D00;
+    border: 2px solid #FFE3A3;
 }
 '''
 
@@ -1062,6 +1066,149 @@ def _transition_title(tr):
     if needs_amps:
         return 'ADJUST {} AMPERAGE'.format(short_m)
     return 'ADJUST {} SETTINGS'.format(short_m)
+
+
+# ------------------------------------------------ dialog button sizing / painting
+# QtPlasmaC's application stylesheet (qtplasmac.qss) has
+#     QDialog QPushButton { font: 11pt; height: 30px; width: 80px; margin: 4 }
+# In Qt style sheets "width"/"height" set the minimum size, and the application
+# sheet is merged with the dialog sheet per property, so that width:80px replaces
+# the text-based width of every dialog button. Only the dialog's own min-width
+# (160px content + padding/border/margin = 200px) survives, so every tip dialog
+# button was exactly 200px wide and long labels such as
+# "CONTINUE TO MARKING (ARGON)" were clipped on both sides.
+# Fix: give each button a minimum size computed from its own label, after the
+# style has polished it, and put that size back whenever Qt re-polishes a button
+# (same approach as kerf_review._ButtonSizeFilter / shop_calc._SizeKeeper).
+
+def _tip_button_needed_size(btn):
+    """(width, height) in px that shows the button's full label, including padding."""
+    from PyQt5.QtCore import QSize
+    fm = btn.fontMetrics()
+    lines = str(btn.text() or '').split('\n')
+    text_w = max([fm.horizontalAdvance(ln) for ln in lines] or [0])
+    text_h = fm.lineSpacing() * max(1, len(lines))
+    choice = btn.objectName() == 'arcrunner_tip_choice'
+    # padding 14 (18 for choice) each side + 2px border each side + 4px margin each
+    # side, plus slack for bold rendering differences.
+    pad_w = (18 * 2 if choice else 14 * 2) + 4 + 8 + 16
+    pad_h = (10 * 2 if choice else 6 * 2) + 4 + 8 + 8
+    w = text_w + pad_w
+    h = text_h + pad_h
+    if choice:
+        w = max(w, 760)
+        h = max(h, 96)
+    else:
+        w = max(w, 180)
+        h = max(h, 64 if len(lines) < 2 else 76)
+    hint = btn.sizeHint()
+    # sizeHint is reliable when the app sheet is absent; never go below it unless
+    # the app sheet has squashed it.
+    if hint.width() > w and hint.width() < w + 80:
+        w = hint.width()
+    return QSize(int(w), int(h))
+
+
+def _fit_tip_dialog_buttons(dlg):
+    """Make every push button in a tip dialog wide/tall enough for its label."""
+    from PyQt5.QtWidgets import QPushButton
+    changed = False
+    for b in dlg.findChildren(QPushButton):
+        try:
+            need = _tip_button_needed_size(b)
+            if b.minimumWidth() < need.width() or b.minimumHeight() < need.height():
+                b.setMinimumSize(max(b.minimumWidth(), need.width()),
+                                 max(b.minimumHeight(), need.height()))
+                changed = True
+        except RuntimeError:
+            continue
+    if changed:
+        try:
+            lay = dlg.layout()
+            if lay is not None:
+                lay.invalidate()
+                lay.activate()
+            dlg.adjustSize()
+        except RuntimeError:
+            pass
+    return changed
+
+
+def _tip_size_filter_class():
+    from PyQt5.QtCore import QObject, QEvent, QTimer
+
+    class _TipButtonSizeFilter(QObject):
+        """Restores label-sized minimums after Qt re-applies the app stylesheet."""
+        _WATCH = frozenset((
+            QEvent.StyleChange, QEvent.Polish, QEvent.PolishRequest,
+            QEvent.Show, QEvent.FontChange, QEvent.EnabledChange,
+            QEvent.LayoutRequest,
+        ))
+
+        def __init__(self, dlg):
+            super().__init__(dlg)
+            self._dlg = dlg
+            self._pending = False
+
+        def eventFilter(self, obj, event):
+            if event.type() in self._WATCH and not self._pending:
+                self._pending = True
+                try:
+                    QTimer.singleShot(0, self._restore)
+                except RuntimeError:
+                    self._pending = False
+            return False
+
+        def _restore(self):
+            self._pending = False
+            try:
+                _fit_tip_dialog_buttons(self._dlg)
+            except RuntimeError:
+                pass
+
+    return _TipButtonSizeFilter
+
+
+def _prepare_tip_dialog(dlg):
+    """Install the size keeper and make sure the dialog paints a solid background."""
+    from PyQt5.QtCore import Qt
+    from PyQt5.QtGui import QColor, QPalette
+    from PyQt5.QtWidgets import QPushButton
+    try:
+        # Solid, opaque background even if the style sheet background is not drawn.
+        dlg.setAttribute(Qt.WA_TranslucentBackground, False)
+        dlg.setAttribute(Qt.WA_StyledBackground, True)
+        pal = dlg.palette()
+        pal.setColor(QPalette.Window, QColor('#0A0F0D'))
+        dlg.setPalette(pal)
+        dlg.setWindowOpacity(1.0)
+    except Exception:
+        pass
+    try:
+        flt = _tip_size_filter_class()(dlg)
+        dlg._ar_size_filter = flt  # keep a reference
+        dlg.installEventFilter(flt)
+        for b in dlg.findChildren(QPushButton):
+            b.installEventFilter(flt)
+    except Exception:
+        pass
+
+
+def _finish_tip_dialog(dlg):
+    """Run right before a tip dialog is shown: size buttons, keep within 1920x1080."""
+    try:
+        dlg.ensurePolished()
+        from PyQt5.QtWidgets import QPushButton
+        flt = getattr(dlg, '_ar_size_filter', None)
+        if flt is not None:
+            for b in dlg.findChildren(QPushButton):
+                b.installEventFilter(flt)
+        _fit_tip_dialog_buttons(dlg)
+        dlg.adjustSize()
+        if dlg.width() > 1900 or dlg.height() > 1040:
+            dlg.resize(min(dlg.width(), 1900), min(dlg.height(), 1040))
+    except Exception:
+        pass
 
 
 class TipChangeController:
@@ -2028,6 +2175,7 @@ class TipChangeController:
         dlg.setModal(True)
         dlg.setStyleSheet(DIALOG_QSS)
         dlg.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+        _prepare_tip_dialog(dlg)
 
         lay = QVBoxLayout(dlg)
         lay.setContentsMargins(24, 18, 24, 18)
@@ -2077,12 +2225,34 @@ class TipChangeController:
 
     def _exec_dialog(self, dlg):
         from PyQt5.QtCore import QTimer
+        _finish_tip_dialog(dlg)
         self._center_and_raise(dlg)
         try:
             QTimer.singleShot(0, lambda: self._center_and_raise(dlg))
+            # Make sure the dialog is painted solid once it is on screen.
+            QTimer.singleShot(0, lambda: self._force_repaint(dlg))
+            QTimer.singleShot(120, lambda: self._force_repaint(dlg))
         except Exception:
             pass
         return dlg.exec_()
+
+    def _force_repaint(self, dlg):
+        try:
+            if not dlg.isVisible():
+                return
+            _fit_tip_dialog_buttons(dlg)
+            dlg.update()
+            dlg.repaint()
+            for ch in dlg.children():
+                try:
+                    if hasattr(ch, 'isWidgetType') and ch.isWidgetType() and ch.isVisible():
+                        ch.update()
+                except RuntimeError:
+                    pass
+        except RuntimeError:
+            pass
+        except Exception:
+            pass
 
     def _add_mismatch_or_match_banner(self, lay, dlg, required_set_id, installed_id):
         from PyQt5.QtCore import Qt
@@ -2205,7 +2375,7 @@ class TipChangeController:
 
         self._dialog_open = True
         try:
-            dlg.exec_()
+            self._exec_dialog(dlg)
         finally:
             self._dialog_open = False
         return result['value']
@@ -2276,7 +2446,7 @@ class TipChangeController:
         btns[2].setFocus(Qt.OtherFocusReason)
         self._dialog_open = True
         try:
-            dlg.exec_()
+            self._exec_dialog(dlg)
         finally:
             self._dialog_open = False
         return result['value'] if result['value'] is not None else 'cancel'
@@ -2309,8 +2479,8 @@ class TipChangeController:
             dlg.reject()
         b_go.clicked.connect(_go)
         b_cancel.clicked.connect(_cancel)
-        row.addWidget(b_go)
         row.addWidget(b_cancel)
+        row.addWidget(b_go)
         row.addStretch(1)
         lay.addLayout(row)
 
@@ -2318,7 +2488,7 @@ class TipChangeController:
         b_cancel.setFocus(Qt.OtherFocusReason)
         self._dialog_open = True
         try:
-            dlg.exec_()
+            self._exec_dialog(dlg)
         finally:
             self._dialog_open = False
         return result['value']
@@ -2397,9 +2567,9 @@ class TipChangeController:
         b_keep.clicked.connect(_keep)
         b_reset.clicked.connect(_reset)
         b_cancel.clicked.connect(_cancel)
-        row.addWidget(b_keep)
-        row.addWidget(b_reset)
         row.addWidget(b_cancel)
+        row.addWidget(b_reset)
+        row.addWidget(b_keep)
         row.addStretch(1)
         lay.addLayout(row)
 
@@ -2420,7 +2590,7 @@ class TipChangeController:
 
         self._dialog_open = True
         try:
-            dlg.exec_()
+            self._exec_dialog(dlg)
         finally:
             self._dialog_open = False
         if result['action'] == 'cancel':
@@ -2528,8 +2698,6 @@ class TipChangeController:
             result['value'] = 'continue'
             dlg.accept()
         b_cont.clicked.connect(_cont)
-        row2.addWidget(b_cont)
-
         b_stay = QPushButton('STAY PAUSED', dlg)
         b_stay.setAutoDefault(False)
         b_stay.setDefault(False)
@@ -2537,7 +2705,9 @@ class TipChangeController:
             result['value'] = 'stay_paused'
             dlg.reject()
         b_stay.clicked.connect(_stay)
+        # STAY PAUSED (no motion) on the left, CONTINUE (primary) on the right.
         row2.addWidget(b_stay)
+        row2.addWidget(b_cont)
         row2.addStretch(1)
         lay.addLayout(row2)
 
