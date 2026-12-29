@@ -246,6 +246,7 @@ When you open a LightBurn export in QtPlasmaC, `custom_filter.py` filters it aut
   - **Marking Depth (`Light` / `Heavy`):** Appears when the job has `MARKAIR` or `MARKARGON` layers; switches between the machine profile's Light and Heavy marking charts (Aluminum uses a single style) and previews the amps, speed, and cut height.
   - **`PLACE LEAD`** *(default, left button)*: Tap any closed contour at the spot where you want its entry placed—one touch places **both the lead-in and lead-out** at that point (overriding automatic lead placement for that shape). `CUT SETUP` opens in this mode.
   - **`FLIP SHAPE`** *(right button)*: Tap this button, then tap any closed contour in the preview to override its **outside / inside** classification.
+  - **Zoom and pan:** The strip on the right edge of the preview has **`+`** / **`−`** (about 1.5× per step, up to 40×), arrows that pan by about a quarter of the view, and **`FIT`** to show the whole job again. The mouse wheel zooms at the cursor, and a two-finger pinch zooms where supported. The view returns to `FIT` when `CUT SETUP` opens; changing kerf, leads, or material keeps the current zoom.
   - **`APPLY` / `CANCEL`:** `APPLY` saves your overrides for that file and reloads the filtered G-code into QtPlasmaC. Changing the material in QtPlasmaC while idle also re-filters the loaded LightBurn file automatically. Non-LightBurn files (such as QtPlasmaC Conversational shapes or hand-written `.ngc` files) bypass the filter completely untouched.
 
 ### 3.4 Single-Line Stencil Font: `ArcRunnerStencil.shx`

@@ -16,7 +16,7 @@ import os
 import time
 from typing import Dict, List, Optional, Tuple
 
-from PyQt5.QtCore import Qt, QPointF, QRectF, QTimer
+from PyQt5.QtCore import Qt, QPointF, QRectF, QTimer, QEvent
 from PyQt5.QtGui import (
     QBrush,
     QColor,
@@ -80,6 +80,15 @@ PANEL_ROW_GAP = 6
 PANEL_SECTION_GAP = 10   # extra space above each section header
 PANEL_INFO_PT = 10.5     # one size for all info lines
 
+# CUT SETUP preview zoom / pan
+ZOOM_MAX = 40.0            # maximum zoom relative to FIT
+ZOOM_STRIP_W = 48          # zoom strip button width
+ZOOM_STRIP_H = 42          # zoom strip button height (>= 40x36 touch)
+ZOOM_STRIP_GAP = 6
+ZOOM_STRIP_RESERVE = ZOOM_STRIP_W + 16   # right-side room kept clear at FIT
+LEFT_COL_SPACING = 6     # gap between preview and legend
+FOOT_BTN_H = 50          # CANCEL / APPLY height
+
 
 def ensure_fonts_loaded(extra_dirs: Optional[List[str]] = None) -> None:
     global _FONTS_LOADED
@@ -136,7 +145,19 @@ class CutCanvasWidget(QWidget):
         self._oy = 0.0
         self._bx0 = 0.0
         self._by1 = 0.0
+        # Zoom / pan view. _view_scale None = FIT (whole job). Otherwise the
+        # absolute scale (px per mm) and the world point shown at the view centre.
+        self._fit_scale = 1.0
+        self._view_scale: Optional[float] = None
+        self._view_cx = 0.0
+        self._view_cy = 0.0
+        self._fit_cx = 0.0
+        self._fit_cy = 0.0
+        self._mid_drag: Optional[QPointF] = None
         self.setMouseTracking(True)
+        self.setAttribute(Qt.WA_AcceptTouchEvents, True)
+        self.grabGesture(Qt.PinchGesture)
+        self._pinch_last = 1.0
         self.setMinimumSize(640, 520)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
@@ -192,14 +213,120 @@ class CutCanvasWidget(QWidget):
         h = max(1e-3, by1 - by0)
         pad = 36.0
         top_pad = 44.0 if self._result.warnings else pad
-        avail_w = max(10.0, self.width() - 2 * pad)
+        right_pad = pad + ZOOM_STRIP_RESERVE
+        avail_w = max(10.0, self.width() - pad - right_pad)
         avail_h = max(10.0, self.height() - top_pad - pad)
         s = min(avail_w / w, avail_h / h)
-        self._scale = s
+        self._fit_scale = s
         self._bx0 = bx0
         self._by1 = by1
-        self._ox = (self.width() - w * s) * 0.5
-        self._oy = top_pad + (self.height() - top_pad - pad - h * s) * 0.5
+        fit_ox = pad + (avail_w - w * s) * 0.5
+        fit_oy = top_pad + (avail_h - h * s) * 0.5
+        # View centre in screen px (same centre as FIT)
+        scx = fit_ox + w * s * 0.5
+        scy = fit_oy + h * s * 0.5
+        self._view_scx = scx
+        self._view_scy = scy
+        self._fit_cx = bx0 + (scx - fit_ox) / s
+        self._fit_cy = by1 - (scy - fit_oy) / s
+        if self._view_scale is None:
+            self._scale = s
+            self._ox = fit_ox
+            self._oy = fit_oy
+            self._view_cx = self._fit_cx
+            self._view_cy = self._fit_cy
+        else:
+            # Keep the absolute scale and centre chosen by the user, but never
+            # smaller than FIT (e.g. after the window or job bounds change).
+            vs = min(max(self._view_scale, s), s * ZOOM_MAX)
+            self._view_scale = None if vs <= s * 1.0001 else vs
+            self._scale = vs
+            self._ox = scx - (self._view_cx - bx0) * vs
+            self._oy = scy + (self._view_cy - by1) * vs
+
+    # -- zoom / pan ---------------------------------------------------------
+    ZOOM_STEP = 1.5
+    PAN_FRACTION = 0.25
+
+    def zoom_factor(self) -> float:
+        """Current zoom relative to FIT (1.0 = FIT)."""
+        self._compute_transform()
+        return self._scale / max(self._fit_scale, 1e-9)
+
+    def reset_view(self) -> None:
+        """Back to FIT: whole job visible, no pan."""
+        self._view_scale = None
+        self.update()
+
+    def _set_view(self, scale: float, cx: float, cy: float) -> None:
+        if scale <= self._fit_scale * 1.0001:
+            self._view_scale = None
+        else:
+            self._view_scale = min(scale, self._fit_scale * ZOOM_MAX)
+            self._view_cx = cx
+            self._view_cy = cy
+        self.update()
+
+    def zoom_at(self, factor: float, anchor: Optional[QPointF] = None) -> None:
+        """Zoom by factor. The world point under anchor (default: view centre) stays put."""
+        if not self._result or not self._result.contours:
+            return
+        self._compute_transform()
+        if anchor is None:
+            anchor = QPointF(self._view_scx, self._view_scy)
+        new_scale = self._scale * factor
+        new_scale = min(max(new_scale, self._fit_scale), self._fit_scale * ZOOM_MAX)
+        if new_scale <= self._fit_scale * 1.0001:
+            self._view_scale = None
+            self.update()
+            return
+        wx, wy = self._to_world(anchor)
+        k = self._scale / new_scale
+        # keep (wx, wy) under the anchor: centre = anchor_world + (centre - anchor_world) * k
+        cx = wx + (self._view_cx - wx) * k
+        cy = wy + (self._view_cy - wy) * k
+        # anchor offset from view centre stays fixed on screen
+        cx += (self._view_scx - anchor.x()) / new_scale - (self._view_scx - anchor.x()) / self._scale
+        cy -= (self._view_scy - anchor.y()) / new_scale - (self._view_scy - anchor.y()) / self._scale
+        self._set_view(new_scale, cx, cy)
+
+    def pan_view(self, dx_px: float, dy_px: float) -> None:
+        """Move the view by screen pixels (positive dx shows content further right)."""
+        if not self._result or not self._result.contours:
+            return
+        self._compute_transform()
+        if self._view_scale is None:
+            return  # nothing to pan at FIT
+        self._view_cx += dx_px / self._scale
+        self._view_cy -= dy_px / self._scale
+        self.update()
+
+    def pan_step(self, sx: int, sy: int) -> None:
+        """Pan button: about 25% of the visible view. sx/sy in {-1, 0, 1} (sy: +1 = down)."""
+        self.pan_view(sx * self.width() * self.PAN_FRACTION, sy * self.height() * self.PAN_FRACTION)
+
+    def wheelEvent(self, event):
+        delta = event.angleDelta().y()
+        if delta == 0:
+            return
+        steps = delta / 120.0
+        pos = event.position() if hasattr(event, "position") else QPointF(event.pos())
+        self.zoom_at(self.ZOOM_STEP ** steps, QPointF(pos))
+        event.accept()
+
+    def event(self, ev):
+        if ev.type() == QEvent.Gesture:
+            g = ev.gesture(Qt.PinchGesture)
+            if g is not None:
+                if g.state() == Qt.GestureStarted:
+                    self._pinch_last = 1.0
+                total = g.totalScaleFactor()
+                if total > 0 and self._pinch_last > 0:
+                    c = g.centerPoint()
+                    self.zoom_at(total / self._pinch_last, QPointF(self.mapFromGlobal(c.toPoint())))
+                self._pinch_last = total
+                return True
+        return super().event(ev)
 
     def _to_screen(self, pt: kc.Point) -> QPointF:
         return QPointF(
@@ -235,6 +362,18 @@ class CutCanvasWidget(QWidget):
         return None
 
     def mouseMoveEvent(self, event):
+        if self._mid_drag is not None and (event.buttons() & Qt.MiddleButton):
+            pos = QPointF(event.localPos())
+            dx = pos.x() - self._mid_drag.x()
+            dy = pos.y() - self._mid_drag.y()
+            self._mid_drag = pos
+            # drag moves the content with the mouse
+            if self._view_scale is not None:
+                self._compute_transform()
+                self._view_cx -= dx / self._scale
+                self._view_cy += dy / self._scale
+                self.update()
+            return
         if self._on_dimple(event.localPos()):
             if self._hover_id is not None:
                 self._hover_id = None
@@ -254,6 +393,11 @@ class CutCanvasWidget(QWidget):
                 self.setCursor(Qt.PointingHandCursor if hid is not None else Qt.ArrowCursor)
             self.update()
 
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MiddleButton:
+            self._mid_drag = None
+        super().mouseReleaseEvent(event)
+
     def _on_dimple(self, pos: QPointF) -> bool:
         """True if the touch is on a dimple marker (within 14 px of its centre)."""
         if not self._result or self._scale <= 0:
@@ -266,6 +410,9 @@ class CutCanvasWidget(QWidget):
         return False
 
     def mousePressEvent(self, event):
+        if event.button() == Qt.MiddleButton:
+            self._mid_drag = QPointF(event.localPos())
+            return
         if event.button() != Qt.LeftButton:
             return
         if self._on_dimple(event.localPos()):
@@ -754,6 +901,10 @@ class CutSetupDialog(QDialog):
     ):
         super().__init__(parent)
         ensure_fonts_loaded()
+        # Object name lets the dialog stylesheet out-specify the QtPlasmaC app
+        # stylesheet (e.g. "QDialog QPushButton { margin: 4 }"), which otherwise
+        # leaks into this dialog when it opens inside QtPlasmaC.
+        self.setObjectName("CutSetupDialog")
         self.setWindowTitle("ArcRunner — Cut Setup")
         self.setModal(True)
         self.setWindowModality(Qt.ApplicationModal)
@@ -793,6 +944,14 @@ class CutSetupDialog(QDialog):
 
         self._apply_style()
         self._build_ui()
+        # Remember the sizes the layout asked for. QtPlasmaC's application
+        # stylesheet sets "QDialog QPushButton { width: 80px; height: 30px }",
+        # and a widget stylesheet cannot override those width/height values, so
+        # they are re-applied whenever the style is (re)applied.
+        self._fixed_btns = [
+            (b, b.minimumSize(), b.maximumSize()) for b in self.findChildren(QPushButton)
+        ]
+        self._restoring_sizes = False
         # Lead-in default: greater of 5 mm and the selected material's thickness,
         # unless this file already has a manually adjusted lead-in.
         if self._lead_in_manual:
@@ -826,21 +985,18 @@ class CutSetupDialog(QDialog):
                 font-size: 12pt;
                 font-weight: 600;
                 color: {C_FG};
-                margin-top: 4px;
             }}
             QLabel#SectionTitleMagenta {{
                 font-family: "Oxanium";
                 font-size: 12pt;
                 font-weight: 600;
                 color: {C_NK};
-                margin-top: 4px;
             }}
             QLabel#SectionTitleMark {{
                 font-family: "Oxanium";
                 font-size: 12pt;
                 font-weight: 600;
                 color: {C_MARK_AIR};
-                margin-top: 4px;
             }}
             QLabel#DimText {{
                 font-family: "IBM Plex Sans";
@@ -915,6 +1071,56 @@ class CutSetupDialog(QDialog):
                 min-width: 150px;
                 min-height: 40px;
             }}
+            /* ---- Immunity to the QtPlasmaC application stylesheet ----
+               QtPlasmaC's qtplasmac.qss styles every QDialog child, e.g.
+               "QDialog QPushButton {{ height: 30px; width: 80px; margin: 4 }}"
+               and "QDialog {{ margin: 4px }}". ID selectors beat those type
+               selectors, so pin every box-model value the dialog relies on. */
+            QDialog#CutSetupDialog {{
+                margin: 0px;
+                padding: 0px;
+            }}
+            QDialog#CutSetupDialog QLabel {{
+                margin: 0px;
+                padding: 0px;
+                border: none;
+            }}
+            QDialog#CutSetupDialog QPushButton {{
+                margin: 0px;
+                min-width: 0px;
+                max-width: 16777215px;
+                min-height: 0px;
+                max-height: 16777215px;
+            }}
+            QDialog#CutSetupDialog QComboBox {{
+                margin: 0px;
+            }}
+            QDialog#CutSetupDialog QFrame {{
+                margin: 0px;
+            }}
+            QDialog#CutSetupDialog QPushButton#ApplyBtn {{
+                min-height: 50px;
+            }}
+            QDialog#CutSetupDialog QPushButton#CancelBtn {{
+                min-height: 50px;
+            }}
+            QDialog#CutSetupDialog QPushButton[zoomBtn="true"] {{
+                background-color: {C_ALT};
+                border: 2px solid {C_FR};
+                border-radius: 5px;
+                color: {C_FG};
+                font-family: "IBM Plex Sans";
+                font-size: 13pt;
+                font-weight: 700;
+                padding: 0px;
+            }}
+            QDialog#CutSetupDialog QPushButton#ZoomFit {{
+                font-size: 10pt;
+            }}
+            QDialog#CutSetupDialog QPushButton[zoomBtn="true"]:pressed {{
+                background-color: {C_FG};
+                color: {C_BG};
+            }}
         """)
 
     def _build_ui(self) -> None:
@@ -942,9 +1148,10 @@ class CutSetupDialog(QDialog):
         body.setSpacing(20)
 
         left = QVBoxLayout()
-        left.setSpacing(6)
+        left.setSpacing(LEFT_COL_SPACING)
         self.canvas = CutCanvasWidget(self._flip_shape, on_place_callback=self._place_lead)
         self.legend = LegendWidget()
+        self._build_zoom_strip()
         left.addWidget(self.canvas, 1)
         left.addWidget(self.legend, 0)
 
@@ -983,6 +1190,8 @@ class CutSetupDialog(QDialog):
             t = QLabel(text)
             t.setObjectName(obj)
             t.setContentsMargins(0, PANEL_SECTION_GAP, 0, 0)
+            t.setIndent(0)
+            t.setMargin(0)
             self._headers.append(t)
             add_full(t)
             return t
@@ -992,6 +1201,8 @@ class CutSetupDialog(QDialog):
             lbl.setFixedWidth(PANEL_LABEL_W)
             lbl.setStyleSheet(f"color: {C_FG}; font-family: 'IBM Plex Sans'; font-size: 11pt;")
             lbl.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+            lbl.setIndent(0)
+            lbl.setMargin(0)
             self._row_labels.append(lbl)
             return lbl
 
@@ -1184,15 +1395,68 @@ class CutSetupDialog(QDialog):
         apply_btn.setObjectName("ApplyBtn")
         apply_btn.clicked.connect(self.accept)
         for b in (cancel_btn, apply_btn):
-            b.setFixedHeight(54)
+            b.setFixedHeight(FOOT_BTN_H)
             b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         btn_row.addWidget(cancel_btn, 1)
         btn_row.addWidget(apply_btn, 1)
-        btn_box.setFixedHeight(54)
+        btn_box.setFixedHeight(FOOT_BTN_H)
         panel.addWidget(btn_box, self._panel_row, 0, 1, 2)
+        # Spacer under the buttons: legend height + gap above the legend, so the
+        # CANCEL/APPLY bottom edge lines up with the bottom of the preview frame.
+        self._panel_row += 1
+        spacer = QWidget()
+        # The grid's own row spacing already matches the gap between the canvas
+        # and the legend, so the spacer is exactly the legend height.
+        spacer.setFixedHeight(self.legend.height())
+        panel.addWidget(spacer, self._panel_row, 0, 1, 2)
+        self._foot_spacer = spacer
         body.addWidget(panel_w, 0)
         root.addLayout(body, 1)
 
+
+    def _build_zoom_strip(self) -> None:
+        """Narrow vertical zoom/pan strip on the right edge of the preview."""
+        strip = QWidget(self.canvas)
+        strip.setObjectName("ZoomStrip")
+        lay = QVBoxLayout(strip)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(ZOOM_STRIP_GAP)
+        c = self.canvas
+        specs = [
+            ("+", "ZoomIn", lambda: c.zoom_at(c.ZOOM_STEP)),
+            ("\u2212", "ZoomOut", lambda: c.zoom_at(1.0 / c.ZOOM_STEP)),
+            ("\u2191", "PanUp", lambda: c.pan_step(0, -1)),
+            ("\u2190", "PanLeft", lambda: c.pan_step(-1, 0)),
+            ("\u2192", "PanRight", lambda: c.pan_step(1, 0)),
+            ("\u2193", "PanDown", lambda: c.pan_step(0, 1)),
+            ("FIT", "ZoomFit", lambda: c.reset_view()),
+        ]
+        self.zoom_buttons = {}
+        for text, name, fn in specs:
+            b = QPushButton(text, strip)
+            b.setObjectName(name)
+            b.setProperty("zoomBtn", "true")
+            b.setFixedSize(ZOOM_STRIP_W, ZOOM_STRIP_H)
+            b.setFocusPolicy(Qt.NoFocus)
+            b.clicked.connect(lambda _checked=False, f=fn: f())
+            lay.addWidget(b)
+            self.zoom_buttons[name] = b
+        strip.setFixedSize(ZOOM_STRIP_W, 7 * ZOOM_STRIP_H + 6 * ZOOM_STRIP_GAP)
+        self.zoom_strip = strip
+        self.canvas.installEventFilter(self)
+        self._place_zoom_strip()
+
+    def _place_zoom_strip(self) -> None:
+        st = self.zoom_strip
+        x = self.canvas.width() - st.width() - 10
+        y = (self.canvas.height() - st.height()) // 2
+        st.move(max(0, x), max(0, y))
+        st.raise_()
+
+    def eventFilter(self, obj, event):
+        if obj is self.canvas and event.type() == QEvent.Resize and hasattr(self, "zoom_strip"):
+            self._place_zoom_strip()
+        return super().eventFilter(obj, event)
 
     def _add_length_row(self, parent_layout, label_text: str, value: float, step_cb) -> QLabel:
         row = QHBoxLayout()
@@ -1494,6 +1758,26 @@ class CutSetupDialog(QDialog):
     def showEvent(self, event):
         super().showEvent(event)
         self.show_full_screen_on_parent()
+        self._restore_button_sizes()
+
+    def event(self, ev):
+        handled = super().event(ev)
+        if ev.type() in (QEvent.StyleChange, QEvent.Polish, QEvent.Show, QEvent.Resize):
+            self._restore_button_sizes()
+        return handled
+
+    def _restore_button_sizes(self) -> None:
+        """Put back button sizes that the QtPlasmaC app stylesheet overrode."""
+        if getattr(self, "_restoring_sizes", True) or not hasattr(self, "_fixed_btns"):
+            return
+        self._restoring_sizes = True
+        try:
+            for b, mn, mx in self._fixed_btns:
+                if b.minimumSize() != mn or b.maximumSize() != mx:
+                    b.setMinimumSize(mn)
+                    b.setMaximumSize(mx)
+        finally:
+            self._restoring_sizes = False
 
     def _return_focus(self) -> None:
         pw = self.parentWidget()
