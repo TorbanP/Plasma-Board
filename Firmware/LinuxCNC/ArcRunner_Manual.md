@@ -1,5 +1,5 @@
 # ArcRunner — CNC Plasma Table Manual
-**Version 2.4 (2026-12-28) — ArcRunner 4'×4' CNC Plasma Table — Torban Peterson**
+**Version 2.5 (2026-12-29) — ArcRunner 4'×4' CNC Plasma Table — Torban Peterson**
 *Controller: Lenovo ThinkCentre M720q • Motion: Mesa 7I76E Rev B + THCAD-10 • Drives: 4× Teknic ClearPath-SD • Plasma: Selectable Profiles (Hypertherm Powermax 45XP primary; PrimeWeld CUT60 included)*
 
 ---
@@ -301,9 +301,9 @@ QtPlasmaC is a **complete, turnkey plasma-cutting interface** shipped right insi
 
 The **`MAIN`** tab is the screen you use to run the table. The preview and material bar are on the left. The middle holds **`MACHINE`**, **`BUTTONS`**, **`ARC`**, **`CONTROL`**, **`SENSOR`**, **`THC`** and **`JOGGING`**. The wide column on the right holds the G-code listing and the **`DRO`**. The sections below describe every control, in the order you meet them from the top left.
 
-![MAIN Tab in TORCH MODE — torban.ca Dot-Matrix Green Theme, Full-Screen 1920×1080 Layout, with arcrunner_frame_test.ngc Loaded](v24-work/crops/main_torch_v24.png)
+![MAIN Tab in TORCH MODE — torban.ca Dot-Matrix Green Theme, Full-Screen 1920×1080 Layout, with arcrunner_frame_test.ngc Loaded](v25-work/crops/main_torch_v25.png)
 
-![MAIN Tab in LASER MODE — LASER MODE Button Lit, BOX FRAME and BAND FRAME Show LASER on the Third Line](v24-work/crops/main_laser_v24.png)
+![MAIN Tab in LASER MODE — LASER MODE Button Lit, BOX FRAME and BAND FRAME Show LASER on the Third Line](v25-work/crops/main_laser_v25.png)
 
 #### 4.1.1 Material Bar, VEL and Material Details
 
@@ -328,13 +328,14 @@ The preview draws the loaded program: cut paths, rapid moves, the table outline,
 The preview controls are the small column of buttons between the preview and the `BUTTONS` panel:
 
 :::side-layout preview
-![Preview Controls: T, P and Z Views, Pan Arrows, Zoom + / −, and C (Clear Live Plot)](qtplasmac-ui/v22/panel_preview_controls_v22.png)
+![Preview Controls: T, P and Z Views, the Tap-to-Go Target Button, Pan Arrows, Zoom + / −, and C (Clear Live Plot)](v25-work/crops/panel_preview_controls_v25.png)
 
 | Button | What it does |
 |---|---|
 | **`T`** | Top-down view of the **whole table**. |
 | **`P`** | Isometric (angled 3D) view. |
 | **`Z`** | Top-down view of the program. `Z` is highlighted when it is the selected view. |
+| **Target** (crosshair icon) | Arms the one-shot preview tap-to-go mode (Section 4.1.7). It lights up green while armed. |
 | **`→` `←` `↑` `↓`** | Pan the view right, left, up or down. |
 | **`+` / `-`** | Zoom in / zoom out. |
 | **`C`** | Clears the live plot (the line that traces where the torch has actually been). |
@@ -381,7 +382,7 @@ The unused **`OHMIC PROBE`** checkbox is hidden by `torban.ca` styling, because 
 #### 4.1.5 BUTTONS Panel: EDIT, MDI and the User Buttons
 
 :::side-layout buttons
-![BUTTONS Panel in TORCH MODE: EDIT, MDI, and All 18 Panel User Buttons from FULL SCREEN / EXIT Through G-CODE REF / CALC](v24-work/crops/panel_buttons_v24.png)
+![BUTTONS Panel in TORCH MODE: EDIT, MDI, and All 18 Panel User Buttons from FULL SCREEN / EXIT Through G-CODE REF / CALC](v25-work/btn_live_crop.png)
 
 **`EDIT`** opens the G-code editor for the loaded program. **`MDI`** opens Manual Data Input: an entry box and the MDI history appear over the G-code listing so you can type a command. While MDI is open the button reads **`MDI CLOSE`**.
 
@@ -438,7 +439,7 @@ The six jog buttons are 64×64 px touch buttons with an arrow and the axis name.
 
 ![G-code Bar (CLEAR, File Name / OPEN, RELOAD)](qtplasmac-ui/v22/panel_gcode_bar_v22.png)
 
-![DRO Panel — Top Bar with GOTO HOME & CUT SETUP, and Per-Axis GO Buttons Beside Each Readout](v24-work/crops/dro_go_clean.png)
+![DRO Panel — Top Bar with GOTO HOME & CUT SETUP, and Per-Axis GO Buttons Beside Each Readout](v25-work/dro_live_crop.png)
 
 | Control | What it does |
 |---|---|
@@ -491,7 +492,7 @@ F#<_hal[plasmac.cut-feed-rate]>
 
 The tabs **`MAIN`**, **`CONVERSATIONAL`**, **`PARAMETERS`**, **`SETTINGS`**, and **`STATISTICS`** switch screens. The status bar under them displays system messages on the left (including **“ERROR SENT TO MACHINE LOG”** when an error is logged—viewable on the `STATISTICS` tab), followed from left to right by:
 
-- **`JOB <elapsed>/<est>` + progress bar (`job_estimate.py`):** Always visible in the status bar—reads `JOB 0:00/0:00` with an empty bar when no program is loaded or after `CLEAR`. Once a file is loaded, it parses LinuxCNC's filtered G-code once to estimate total job time, then updates live as `elapsed / (elapsed + remaining)` so the estimate follows reality (learned probing time, feed override, duty-cycle cooldowns, and pauses). When the job finishes, it displays the actual time with a full bar.
+- **`JOB <elapsed>/<est>` + progress bar (`job_estimate.py`):** Always visible in the status bar—reads `JOB 0:00/0:00` with an empty bar when no program is loaded or after `CLEAR`. Once a file is loaded, it parses LinuxCNC's filtered G-code once to estimate total job time, then updates live as `elapsed / (elapsed + remaining)` so the estimate follows reality (learned probing time, feed override, duty-cycle cooldowns, and pauses). The estimate follows the feed override: while the override is not `100%`, an amber **`@NNN%`** tag beside the estimate shows the override in use. When the job finishes, it displays the actual time with a full bar.
 - **`DUTY <amps> <pct>% <used>/<allow>` + progress bar (`duty_cycle.py`):** Rolling 10-minute plasma duty-cycle indicator for the active machine profile (Section 4.1.11).
 - **`TOOL: TORCH`**, **`G-CODES`**, and **`M-CODES`:** Active tool and modal interpreter codes.
 - **`TIP <used>/<limit>` (`tip_change.py`):** Per-set wear indicator for the currently installed consumable set (green under the limit; turns amber when the torch-hours or pierce-count wear limit is exceeded—Section 6.2).
@@ -566,7 +567,7 @@ Use the **`CONVERSATIONAL`** tab to knock out simple shop parts right at the 21.
 
 ### 4.5 `SETTINGS` Tab — Live Color Theming, User Buttons & Laser Offsets
 
-![SETTINGS Tab — GUI SETTINGS Column, All 20 USER BUTTON ENTRIES (Including CUT SETUP, G-CODE REF, CALC), and UTILITIES Column with PLASMA MACHINE Above SET OFFSETS](v24-work/crops/settings_full_v24.png)
+![SETTINGS Tab — GUI SETTINGS Column, All 20 USER BUTTON ENTRIES (Including CUT SETUP, G-CODE REF, CALC), and UTILITIES Column with PLASMA MACHINE Above SET OFFSETS](v25-work/crops/settings_full_v25.png)
 
 - **Live `GUI COLORS` Customization:** Tap any color swatch under **`GUI COLORS`** (Foreground/Text, Highlight, LEDs, Background, Background Alt, Frames, E-Stop, Disabled, Preview Background) to re-theme the touchscreen live—no code editing required. *(Advanced button/font tweaks can also be made via Qt `.qss` stylesheets.)*
 - **User Buttons & Peripherals:** The **`USER BUTTON ENTRIES`** list shows all 20 slots with their Name and Code (slots 1–16 and 19–20 hold the 9 paired rows in the `BUTTONS` panel, and slots 17–18 are `GOTO HOME` and `CUT SETUP` in the DRO top bar—Section 4.1.5). You can rename or edit buttons here; they are saved to `<machine>.prefs` `[BUTTONS]`.
@@ -2114,3 +2115,4 @@ The following **three full-page physical wiring diagrams** are printed **sideway
 | **v2.2** | 2026-12-27 | Corrected the sample `[LASER_OFFSET]` to `X 0.0`, `Y -50.0 mm`. A laser mounted `50 mm` in `+Y` from the torch is stored as `Y = -50.0`, because QtPlasmaC stores the machine move that brings the laser over the torch spot. Updated the matching examples in Section 2.2, the DRO table, Appendix A.3, Appendix A.4, and the checklist. The gamepad laser subroutines now read the saved `[LASER_OFFSET]` instead of hardcoded numbers. Also updated the `MAIN` screen documentation (Section 4.1) to the finished layout, with new TORCH MODE and LASER MODE screenshots and a control-by-control reference: `BOX FRAME` / `BAND FRAME` with the `TORCH` / `LASER` third line, `CHANGE TIP`, `SAFE PARK`, `GOTO HOME` and `UNITS MM` / `UNITS INCH` in the DRO bar, `LASER HEIGHT` removed, the `G-Code` drop folder instead of `LightBurn`, the laser crosshair in the preview, the laser framing out-of-bounds dialog (`USE TORCH` frames with the torch for that run only and leaves `LASER MODE` on), `arcrunner_frame_test.ngc` with `M190` material selection, the ArcRunner shutdown prompt, and the realtime-delay warning hidden on virtual machines only. |
 | **v2.3** | 2026-12-27 | Added automatic plasma duty-cycle limiting (`duty_cycle.py` + HAL pre-pierce gate in `arcrunner_postgui.hal`, rolling 10-minute arc-on window for Powermax 45XP with status bar indicator and auto-resuming pre-pierce cooldown in Section 4.1.11). Added tip-change consumable reset prompts (`tip_change.py`) after `CHANGE TIP` returns and at `CYCLE START`, with screenshots and mid-job baseline rules (Sections 4.1.3, 4.1.5, and 6.2). Replaced the old first-enable ClearPath-SD homing and `timedelay` enable sequence with on-demand hardstop rehoming (`clearpath_rehome.comp`, `clearpath_rehome.hal`, `arcrunner_homing.ini`, `User Seeks Home` + `Upon Every Enable`, `45 Hz` ASG-Position with Measured Torque HLFB, Z-safety interlock, two-press rehome, and automatic unhoming on power loss or fault) across Sections 4.1.7, 7.4, 8, 11.1, 11.3, Appendix C, and Appendix E. Corrected E-stop wording everywhere (`[GUI_OPTIONS] Estop type = 0` indicator only; `F1` does nothing; clear E-stop by releasing the physical mushroom E-stop button to re-energize `K_ESTOP`). |
 | **v2.4** | 2026-12-28 | Added LightBurn plain-geometry kerf/speed/marking filter (`kerf_core.py`, `kerf_review.py`, `custom_filter.py`, `cut_setup.py`), `CUT SETUP` review window (`FLIP SHAPE`, `PLACE LEAD`, inside-first ordering, default lead-in `max(5 mm, thickness)`, default lead-out `0`), `DIMPLE` / `MARKAIR` / `MARKARGON` layers and 45XP marking/dimpling tables (Sections 3.1–3.3, 5.6). Added `ArcRunnerStencil.shx` single-line stencil font guide (Section 3.4). Added multi-machine profile support and `SETTINGS → UTILITIES → PLASMA MACHINE` selector (`plasma_machine.py`, `machine_selector.py`, `plasma_machines/README.md`), plus the PrimeWeld CUT60 profile, tips, air pressures, cut chart, estimated-field warnings, and hardware caveats including no Arc OK and 7-pin CNC pinout (Sections 4.5, 5.7). Upgraded `tip_change.py` documentation to per-set wear tracking, `CYCLE START` job setup with `NEW TIP` / `SWAPPED TIP` / `SAME TIP`, wrong-tip warning, zero-auto-motion phase-transition pauses with amber motion buttons, and status-bar `TIP` wear readout (Section 6.2). Added always-visible status-bar `JOB` estimate (`job_estimate.py`), per-axis DRO `GO` touch number pad (`axis_goto.py`), and all 20 user button slots including `G-CODE REF` (`gcode_reference.py`, slot 19), `SPARE` (slot 20), and `CUT SETUP` (slot 18) (Sections 4.1.5, 4.1.7, 4.1.9). Updated `duty_cycle.py` for profile-driven ratings (Section 4.1.11). Fixed Section 4.6 `CUT RECOVERY` (replaces `JOGGING` automatically when paused mid-cut), corrected outdated kerf text in Section 3 and Appendix B.5, updated `setup-pack/README.txt`, and moved Revision History to the end of the manual after the appendices. Replaced the DRO `LASER` button flow with ArcRunner `SHEET ALIGN` (`sheet_align.py`): `SET 1ST POINT` then `SET 2ND POINT` on one sheet edge, origin on the 1st point, smallest rotation within `±45°`, no automatic motion, and an amber `RESET ALIGN` state while a rotation is active (Sections 2.2, 2.3, 4.1.7). `CUT SETUP` now opens full screen, adds a per-job `KERF` `OVERRIDE`, and draws leads meeting the dashed torch path (Section 3.3). Added safe one-shot preview tap-to-go target button under `Z` (`preview_goto.py`) with amber `MOVE LASER HERE` / `MOVE TORCH HERE` confirmation and auto-disarm (Section 4.1.7). Added always-on live torch/laser preview crosshairs, LightBurn `STOCK` sheet/remnant-void display, and machine-coordinate saved table fixtures with `10 mm` clearance warnings (`preview_overlay.py`, Sections 3.2, 3.3, 4.1.7). |
+| **v2.5** | 2026-12-29 | `SHEET ALIGN` and the preview: fixed preview tap-to-go, added the `STOCK` layer and used-area hatching, saved fixtures (`arcrunner_fixtures.gc`), and always-on crosshairs (Sections 2.3, 3.3, 4.1.7). Main preview markers: the green crosshair is the laser (the physical laser is green); it sits at the laser offset, `50 mm` (`1.969 in`) toward `+Y`, and follows `SET OFFSETS` live. The red circle is the torch (Section 4.1.2). `CUT SETUP`: zoom/pan strip on the right edge of the preview (`+`, `−`, arrows, `FIT`; the mouse wheel zooms at the cursor; middle-drag pans); buttons keep their size, and `CANCEL` / `APPLY` are level with the preview bottom (Section 3.3). `BUTTONS` panel: slot 20 is `CALC`, which opens the built-in calculator. It has `X POS` / `Y POS` / `Z POS` buttons that paste the current position (enabled once homed), and an `EXIT` key under `=` (Section 4.1.5). `GO` number pad: `CANCEL` fits fully, and the `GO` key is amber because it moves the machine (Section 4.1.7). `FRAME SPEED` setting: `SETTINGS` tab, bottom of the `GUI SETTINGS` column. Default `7500 mm/min` (`295.3 in/min`), steps of `500`, capped at `MAX_LINEAR_VELOCITY` × 60 (`21000 mm/min` on the simulator, `15000 mm/min` with the table safe-start limits). `BOX FRAME` and `BAND FRAME` use it and always lift to safe Z first (Sections 4.1.5, 4.5). Job estimate: follows the feed override, with an amber `@NNN%` tag (Section 4.1.9). Refreshed the `MAIN`, preview controls, `BUTTONS`, `DRO` and `SETTINGS` screenshots. |
