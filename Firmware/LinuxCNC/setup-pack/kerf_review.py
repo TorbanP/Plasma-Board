@@ -31,6 +31,7 @@ from PyQt5.QtWidgets import (
     QComboBox,
     QDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -65,6 +66,23 @@ C_MARK_AIR = "#ffe047"     # MARKAIR layer (yellow-gold, solid)
 C_MARK_ARGON = "#a78bfa"   # MARKARGON layer (violet, solid)
 
 _FONTS_LOADED = False
+
+# Right-hand control column grid (CUT SETUP is full screen)
+PANEL_W = 500            # column width
+PANEL_LABEL_W = 104      # fixed label column (Width / Length / Style / Depth)
+PANEL_COL_GAP = 16       # gap between label column and controls column
+PANEL_CTRL_W = PANEL_W - PANEL_LABEL_W - PANEL_COL_GAP   # controls column width (380)
+PANEL_CTL_GAP = 8        # gap inside - value + and Arc/Line pairs
+PANEL_STEP_W = 64        # - and + buttons
+PANEL_BTN_H = 44         # touch-friendly control height (full-size screens)
+PANEL_ROW_GAP = 6
+PANEL_SECTION_GAP = 10   # extra space above each section header
+# Smaller screens (e.g. 1280x720): same grid, tighter rows so nothing is clipped
+PANEL_COMPACT_BTN_H = 32
+PANEL_COMPACT_ROW_GAP = 2
+PANEL_COMPACT_SECTION_GAP = 3
+PANEL_COMPACT_BELOW_H = 900   # dialog height under which compact metrics are used
+PANEL_INFO_PT = 10.5     # one size for all info lines
 
 
 def ensure_fonts_loaded(extra_dirs: Optional[List[str]] = None) -> None:
@@ -123,7 +141,7 @@ class CutCanvasWidget(QWidget):
         self._bx0 = 0.0
         self._by1 = 0.0
         self.setMouseTracking(True)
-        self.setMinimumSize(640, 520)
+        self.setMinimumSize(320, 200)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
     def set_result(self, result: kc.FilterResult) -> None:
@@ -572,74 +590,135 @@ class CutCanvasWidget(QWidget):
 # ---------------------------------------------------------------------------
 
 class LegendWidget(QWidget):
+    """Colour legend under the preview.
+
+    Larger than the original 9 pt / 26 px bar (about 1.5x) now that CUT SETUP is
+    full screen. Draws on one row when it fits, otherwise on two tidy rows, and
+    scales back down (never below the old size) if even two rows would not fit,
+    e.g. on a 1280x720 screen.
+    """
+
+    BASE_PT = 9.0
+    BIG = 1.5
+    ITEMS = [
+        ("line", C_OUT, "Outside", None),
+        ("line", C_IN, "Inside", None),
+        ("line", C_NK, "No kerf", None),
+        ("line", C_OUT_DASH, "Torch path", [5, 3]),
+        ("line", "#ffffff", "Lead-in", None),
+        ("pierce", "#ff8080", "Pierce", None),
+        ("dimple", C_DIMPLE, "Dimple", None),
+        ("line", C_MARK_AIR, "Mark Air", None),
+        ("line", C_MARK_ARGON, "Mark Argon", None),
+    ]
+
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedHeight(26)
+        self._scale = self.BIG
+        self._rows: List[List[tuple]] = [list(self.ITEMS)]
+        self._row_h = 39.0
+        self.setFixedHeight(40)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def _font(self, s: float) -> QFont:
+        f = QFont("IBM Plex Sans")
+        f.setPointSizeF(self.BASE_PT * s)
+        return f
+
+    def _item_w(self, fm, item, s: float) -> float:
+        kind, _col, label, _dash = item
+        sym = {"line": 22 * s + 5 * s, "pierce": 13 * s, "dimple": 17 * s}[kind]
+        return sym + fm.horizontalAdvance(label)
+
+    def _row_w(self, fm, row, s: float) -> float:
+        if not row:
+            return 0.0
+        return 6 * s + sum(self._item_w(fm, it, s) for it in row) + 13 * s * (len(row) - 1) + 4
+
+    def _plan(self, width: int):
+        from PyQt5.QtGui import QFontMetricsF
+        avail = max(10, width)
+        s = self.BIG
+        while True:
+            fm = QFontMetricsF(self._font(s))
+            if self._row_w(fm, self.ITEMS, s) <= avail:
+                return s, [list(self.ITEMS)]
+            best = None
+            for k in range(1, len(self.ITEMS)):
+                a, b = self.ITEMS[:k], self.ITEMS[k:]
+                w = max(self._row_w(fm, a, s), self._row_w(fm, b, s))
+                if best is None or w < best[0]:
+                    best = (w, [list(a), list(b)])
+            if best[0] <= avail or s <= 1.0 + 1e-6:
+                return s, best[1]
+            s = max(1.0, round(s - 0.05, 2))
+
+    def content_right(self) -> float:
+        """Right edge (px) of the widest legend row as last laid out."""
+        from PyQt5.QtGui import QFontMetricsF
+        fm = QFontMetricsF(self._font(self._scale))
+        return max(self._row_w(fm, r, self._scale) for r in self._rows)
+
+    def _relayout(self) -> None:
+        from PyQt5.QtGui import QFontMetricsF
+        s, rows = self._plan(self.width())
+        self._scale, self._rows = s, rows
+        fm = QFontMetricsF(self._font(s))
+        self._row_h = max(26 * s, fm.height() + 8 * s)
+        h = int(round(self._row_h * len(rows) + 4))
+        if self.minimumHeight() != h or self.maximumHeight() != h:
+            self.setFixedHeight(h)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._relayout()
 
     def paintEvent(self, event):
+        self._relayout()
+        s = self._scale
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
-        p.setFont(QFont("IBM Plex Sans", 9))
-        items = [
-            (C_OUT, "Outside", None),
-            (C_IN, "Inside", None),
-            (C_NK, "No kerf", None),
-            (C_OUT_DASH, "Torch path", [5, 3]),
-            ("#ffffff", "Lead-in", None),
-        ]
-        x = 6
-        y = 13
+        p.setFont(self._font(s))
         fm = p.fontMetrics()
-        gap = 13
-        line_w = 22
-        for col, label, dash in items:
-            if dash:
-                pen = QPen(QColor(col), 2.2, Qt.CustomDashLine)
-                pen.setDashPattern(dash)
-            else:
-                pen = QPen(QColor(col), 2.2, Qt.SolidLine)
-            p.setPen(pen)
-            p.drawLine(x, y, x + line_w, y)
-            p.setPen(QColor(col))
-            p.drawText(x + line_w + 5, y + 4, label)
-            x += line_w + 5 + fm.horizontalAdvance(label) + gap
-
-        # Pierce dot
-        p.setPen(Qt.NoPen)
-        p.setBrush(QBrush(QColor(C_RED)))
-        p.drawEllipse(QPointF(x + 4, y), 4.0, 4.0)
-        p.setPen(QColor("#ff8080"))
-        p.drawText(x + 13, y + 4, "Pierce")
-        x += 13 + fm.horizontalAdvance("Pierce") + gap
-
-        # Dimple crosshair
-        dcol = QColor(C_DIMPLE)
-        cx = x + 6
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(dcol, 1.6))
-        p.drawEllipse(QPointF(cx, y), 4.0, 4.0)
-        p.drawLine(QPointF(cx - 7, y), QPointF(cx + 7, y))
-        p.drawLine(QPointF(cx, y - 7), QPointF(cx, y + 7))
-        p.setPen(dcol)
-        p.drawText(x + 17, y + 4, "Dimple")
-        x += 17 + fm.horizontalAdvance("Dimple") + gap
-
-        # Mark Air (solid yellow-gold)
-        pen_air = QPen(QColor(C_MARK_AIR), 2.2, Qt.SolidLine)
-        pen_air.setCapStyle(Qt.RoundCap)
-        p.setPen(pen_air)
-        p.drawLine(x, y, x + line_w, y)
-        p.setPen(QColor(C_MARK_AIR))
-        p.drawText(x + line_w + 5, y + 4, "Mark Air")
-        x += line_w + 5 + fm.horizontalAdvance("Mark Air") + gap
-
-        # Mark Argon (solid violet)
-        pen_arg = QPen(QColor(C_MARK_ARGON), 2.4, Qt.SolidLine)
-        pen_arg.setCapStyle(Qt.RoundCap)
-        p.setPen(pen_arg)
-        p.drawLine(x, y, x + line_w, y)
-        p.setPen(QColor(C_MARK_ARGON))
-        p.drawText(x + line_w + 5, y + 4, "Mark Argon")
+        gap = 13 * s
+        line_w = 22 * s
+        for ri, row in enumerate(self._rows):
+            y = 2 + self._row_h * ri + self._row_h / 2.0
+            base = y + (fm.ascent() - fm.descent()) / 2.0
+            for_x = 6 * s
+            x = for_x
+            for kind, col, label, dash in row:
+                if kind == "line":
+                    if dash:
+                        pen = QPen(QColor(col), 2.2 * s, Qt.CustomDashLine)
+                        pen.setDashPattern(dash)
+                    else:
+                        pen = QPen(QColor(col), (2.4 if col == C_MARK_ARGON else 2.2) * s, Qt.SolidLine)
+                    pen.setCapStyle(Qt.RoundCap)
+                    p.setPen(pen)
+                    p.drawLine(QPointF(x, y), QPointF(x + line_w, y))
+                    p.setPen(QColor(col))
+                    p.drawText(QPointF(x + line_w + 5 * s, base), label)
+                    x += line_w + 5 * s + fm.horizontalAdvance(label) + gap
+                elif kind == "pierce":
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QBrush(QColor(C_RED)))
+                    p.drawEllipse(QPointF(x + 4 * s, y), 4.0 * s, 4.0 * s)
+                    p.setPen(QColor("#ff8080"))
+                    p.drawText(QPointF(x + 13 * s, base), label)
+                    x += 13 * s + fm.horizontalAdvance(label) + gap
+                else:
+                    dcol = QColor(C_DIMPLE)
+                    cx = x + 6 * s
+                    p.setBrush(Qt.NoBrush)
+                    p.setPen(QPen(dcol, 1.6 * s))
+                    p.drawEllipse(QPointF(cx, y), 4.0 * s, 4.0 * s)
+                    p.drawLine(QPointF(cx - 7 * s, y), QPointF(cx + 7 * s, y))
+                    p.drawLine(QPointF(cx, y - 7 * s), QPointF(cx, y + 7 * s))
+                    p.setPen(dcol)
+                    p.drawText(QPointF(x + 17 * s, base), label)
+                    x += 17 * s + fm.horizontalAdvance(label) + gap
+        p.end()
 
 
 # ---------------------------------------------------------------------------
@@ -862,154 +941,9 @@ class CutSetupDialog(QDialog):
         self.legend = LegendWidget()
         left.addWidget(self.canvas, 1)
         left.addWidget(self.legend, 0)
-        body.addLayout(left, 1)
-
-        # Right panel
-        panel = QVBoxLayout()
-        panel.setSpacing(5)
-        panel_w = QWidget()
-        panel_w.setFixedWidth(340)
-        panel_w.setLayout(panel)
-
-        # MATERIAL
-        m_title = QLabel("MATERIAL")
-        m_title.setObjectName("SectionTitle")
-        panel.addWidget(m_title)
-
-        self.mat_combo = QComboBox()
-        sel_idx = 0
-        for idx, (mnum, mname, mkerf, mspd) in enumerate(self._materials):
-            self.mat_combo.addItem(mname, (mnum, mkerf, mspd))
-            if mnum == self._selected_mat_num:
-                sel_idx = idx
-        self.mat_combo.setCurrentIndex(sel_idx)
-        self.mat_combo.currentIndexChanged.connect(self._on_material_changed)
-        panel.addWidget(self.mat_combo)
-
-        self.mat_meta = QLabel("")
-        self.mat_meta.setObjectName("DimText")
-        panel.addWidget(self.mat_meta)
-        self._refresh_mat_meta()
-
-        # KERF (material value by default; OVERRIDE unlocks - / value / +)
-        k_title = QLabel("KERF")
-        k_title.setObjectName("SectionTitle")
-        panel.addWidget(k_title)
-        k_row = QHBoxLayout()
-        k_lbl = QLabel("Width")
-        k_lbl.setFixedWidth(70)
-        k_lbl.setStyleSheet(f"color: {C_FG}; font-size: 11pt;")
-        self.kf_minus_btn = QPushButton("−")
-        self.kf_minus_btn.setFixedSize(36, 34)
-        self.kf_minus_btn.clicked.connect(lambda: self._step_kerf(-kc.KERF_OVERRIDE_STEP))
-        self.kf_val_lbl = QLabel("")
-        self.kf_val_lbl.setObjectName("SpinValue")
-        self.kf_val_lbl.setAlignment(Qt.AlignCenter)
-        self.kf_val_lbl.setFixedSize(102, 34)
-        self.kf_plus_btn = QPushButton("+")
-        self.kf_plus_btn.setFixedSize(36, 34)
-        self.kf_plus_btn.clicked.connect(lambda: self._step_kerf(+kc.KERF_OVERRIDE_STEP))
-        self.kf_override_btn = QPushButton("OVERRIDE")
-        self.kf_override_btn.setFixedSize(104, 34)
-        self.kf_override_btn.setCheckable(True)
-        self.kf_override_btn.clicked.connect(self._toggle_kerf_override)
-        k_row.addWidget(k_lbl)
-        k_row.addWidget(self.kf_minus_btn)
-        k_row.addWidget(self.kf_val_lbl)
-        k_row.addWidget(self.kf_plus_btn)
-        k_row.addWidget(self.kf_override_btn)
-        k_row.addStretch(1)
-        panel.addLayout(k_row)
-        self._refresh_kerf_ui()
-
-        # LEAD-IN
-        li_title = QLabel("LEAD-IN")
-        li_title.setObjectName("SectionTitle")
-        panel.addWidget(li_title)
-        self.li_val_lbl = self._add_length_row(panel, "Length", self._lead_in_len, self._step_lead_in)
-        self.li_arc_btn, self.li_line_btn = self._add_style_row(
-            panel, "Style", self._lead_in_style, self._set_lead_in_style
-        )
-
-        # LEAD-OUT
-        lo_title = QLabel("LEAD-OUT")
-        lo_title.setObjectName("SectionTitle")
-        panel.addWidget(lo_title)
-        self.lo_val_lbl = self._add_length_row(panel, "Length", self._lead_out_len, self._step_lead_out)
-        self.lo_arc_btn, self.lo_line_btn = self._add_style_row(
-            panel, "Style", self._lead_out_style, self._set_lead_out_style
-        )
-
-        # MARKING
-        mk_title = QLabel("MARKING")
-        mk_title.setObjectName("SectionTitleMark")
-        panel.addWidget(mk_title)
-
-        mk_row = QHBoxLayout()
-        mk_lbl = QLabel("Depth")
-        mk_lbl.setFixedWidth(120)
-        mk_lbl.setStyleSheet(f"color: {C_FG}; font-size: 11pt;")
-        self.mk_light_btn = QPushButton("Light")
-        self.mk_light_btn.setFixedSize(88, 32)
-        self.mk_heavy_btn = QPushButton("Heavy")
-        self.mk_heavy_btn.setFixedSize(88, 32)
-        self.mk_light_btn.clicked.connect(lambda: self._set_marking_style("light"))
-        self.mk_heavy_btn.clicked.connect(lambda: self._set_marking_style("heavy"))
-        mk_row.addWidget(mk_lbl)
-        mk_row.addWidget(self.mk_light_btn)
-        mk_row.addWidget(self.mk_heavy_btn)
-        mk_row.addStretch(1)
-        panel.addLayout(mk_row)
-        self._style_toggle_pair(self.mk_light_btn, self.mk_heavy_btn, self._marking_style == "light")
-
-        self.mk_info_lbl = QLabel("")
-        self.mk_info_lbl.setWordWrap(True)
-        self.mk_info_lbl.setStyleSheet(f"color: {C_DIM}; font-family: 'IBM Plex Mono'; font-size: 9.5pt;")
-        panel.addWidget(self.mk_info_lbl)
-
-        # NO-KERF CUTS
-        nk_title = QLabel("NO-KERF CUTS")
-        nk_title.setObjectName("SectionTitleMagenta")
-        panel.addWidget(nk_title)
-
-        nk_note = QLabel("Open paths: no offset, no lead-in.")
-        nk_note.setObjectName("DimText")
-        panel.addWidget(nk_note)
-
-        # SHAPES
-        sh_title = QLabel("SHAPES")
-        sh_title.setObjectName("SectionTitle")
-        panel.addWidget(sh_title)
-
-        mode_row = QHBoxLayout()
-        self.flip_mode_btn = QPushButton("FLIP SHAPE")
-        self.place_mode_btn = QPushButton("PLACE LEAD")
-        for b in (self.flip_mode_btn, self.place_mode_btn):
-            b.setFixedHeight(34)
-            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.flip_mode_btn.clicked.connect(lambda: self._set_mode("flip"))
-        self.place_mode_btn.clicked.connect(lambda: self._set_mode("place"))
-        mode_row.addWidget(self.flip_mode_btn)
-        mode_row.addWidget(self.place_mode_btn)
-        panel.addLayout(mode_row)
-
-        self.sh_help = QLabel("")
-        self.sh_help.setStyleSheet(f"color: {C_FG}; font-size: 11pt;")
-        panel.addWidget(self.sh_help)
-        self._refresh_mode_ui()
-
-        self.counts_lbl = QLabel("")
-        self.counts_lbl.setWordWrap(True)
-        self.counts_lbl.setStyleSheet(f"color: {C_FG}; font-family: 'IBM Plex Mono'; font-size: 9.5pt;")
-        panel.addWidget(self.counts_lbl)
-
-        panel.addStretch(1)
-        body.addWidget(panel_w, 0)
-        root.addLayout(body, 1)
-
         # Footer
         foot = QHBoxLayout()
-        foot.setContentsMargins(18, 4, 18, 0)
+        foot.setContentsMargins(0, 4, 0, 0)
         cancel_btn = QPushButton("CANCEL")
         cancel_btn.setObjectName("CancelBtn")
         cancel_btn.clicked.connect(self.reject)
@@ -1019,7 +953,232 @@ class CutSetupDialog(QDialog):
         foot.addWidget(cancel_btn)
         foot.addStretch(1)
         foot.addWidget(apply_btn)
-        root.addLayout(foot)
+        left.addSpacing(6)
+        left.addLayout(foot)
+
+        body.addLayout(left, 1)
+
+        # Right panel: one grid for the whole column.
+        #   column 0 = fixed-width label column, column 1 = controls column.
+        #   Headers, info lines, the material combo and the SHAPES buttons span both.
+        panel = QGridLayout()
+        panel.setContentsMargins(0, 0, 0, 0)
+        panel.setHorizontalSpacing(PANEL_COL_GAP)
+        panel.setVerticalSpacing(PANEL_ROW_GAP)
+        panel.setColumnMinimumWidth(0, PANEL_LABEL_W)
+        panel.setColumnStretch(0, 0)
+        panel.setColumnStretch(1, 1)
+        panel_w = QWidget()
+        panel_w.setObjectName("ControlPanel")
+        panel_w.setFixedWidth(PANEL_W)
+        panel_w.setLayout(panel)
+        self.control_panel = panel_w
+        self._panel_row = 0
+        self._row_labels: List[QLabel] = []
+        self._step_btns: List[QPushButton] = []
+        self._val_lbls: List[QLabel] = []
+        self._pair_btns: List[QPushButton] = []
+        self._panel_btns: List[QPushButton] = []
+        self._headers: List[QLabel] = []
+        self._ctl_boxes: List[QWidget] = []
+        self._panel_grid = panel
+        self._compact: Optional[bool] = None
+
+        def add_full(w):
+            panel.addWidget(w, self._panel_row, 0, 1, 2)
+            self._panel_row += 1
+
+        def add_header(text, obj="SectionTitle"):
+            t = QLabel(text)
+            t.setObjectName(obj)
+            t.setContentsMargins(0, PANEL_SECTION_GAP, 0, 0)
+            self._headers.append(t)
+            add_full(t)
+            return t
+
+        def row_label(text):
+            lbl = QLabel(text)
+            lbl.setFixedWidth(PANEL_LABEL_W)
+            lbl.setStyleSheet(f"color: {C_FG}; font-family: 'IBM Plex Sans'; font-size: 11pt;")
+            lbl.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+            self._row_labels.append(lbl)
+            return lbl
+
+        def stepper(minus, val, plus):
+            box = QWidget()
+            h = QHBoxLayout(box)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.setSpacing(PANEL_CTL_GAP)
+            for b in (minus, plus):
+                b.setFixedSize(PANEL_STEP_W, PANEL_BTN_H)
+                self._step_btns.append(b)
+                self._panel_btns.append(b)
+            val.setFixedSize(PANEL_CTRL_W - 2 * PANEL_STEP_W - 2 * PANEL_CTL_GAP, PANEL_BTN_H)
+            self._val_lbls.append(val)
+            h.addWidget(minus)
+            h.addWidget(val)
+            h.addWidget(plus)
+            box.setFixedWidth(PANEL_CTRL_W)
+            box.setFixedHeight(PANEL_BTN_H)
+            self._ctl_boxes.append(box)
+            return box
+
+        def pair(a, b):
+            box = QWidget()
+            h = QHBoxLayout(box)
+            h.setContentsMargins(0, 0, 0, 0)
+            h.setSpacing(PANEL_CTL_GAP)
+            pw = (PANEL_CTRL_W - PANEL_CTL_GAP) // 2
+            for btn in (a, b):
+                btn.setFixedSize(pw, PANEL_BTN_H)
+                self._pair_btns.append(btn)
+                self._panel_btns.append(btn)
+            h.addWidget(a)
+            h.addWidget(b)
+            h.addStretch(1)
+            box.setFixedWidth(PANEL_CTRL_W)
+            box.setFixedHeight(PANEL_BTN_H)
+            self._ctl_boxes.append(box)
+            return box
+
+        def add_row(label_text, ctl):
+            r = self._panel_row
+            if label_text is not None:
+                panel.addWidget(row_label(label_text), r, 0, Qt.AlignLeft | Qt.AlignVCenter)
+            panel.addWidget(ctl, r, 1, Qt.AlignLeft | Qt.AlignVCenter)
+            self._panel_row += 1
+
+        info_css = f"color: {C_DIM}; font-family: 'IBM Plex Sans'; font-size: {PANEL_INFO_PT}pt;"
+
+        # MATERIAL
+        add_header("MATERIAL")
+        self.mat_combo = QComboBox()
+        sel_idx = 0
+        for idx, (mnum, mname, mkerf, mspd) in enumerate(self._materials):
+            self.mat_combo.addItem(mname, (mnum, mkerf, mspd))
+            if mnum == self._selected_mat_num:
+                sel_idx = idx
+        self.mat_combo.setCurrentIndex(sel_idx)
+        self.mat_combo.currentIndexChanged.connect(self._on_material_changed)
+        self.mat_combo.setMinimumHeight(PANEL_BTN_H)
+        add_full(self.mat_combo)
+
+        self.mat_meta = QLabel("")
+        self.mat_meta.setObjectName("DimText")
+        self.mat_meta.setStyleSheet(info_css)
+        add_full(self.mat_meta)
+        self._refresh_mat_meta()
+
+        # KERF (material value by default; OVERRIDE unlocks - / value / +)
+        add_header("KERF")
+        self.kf_minus_btn = QPushButton("−")
+        self.kf_minus_btn.clicked.connect(lambda: self._step_kerf(-kc.KERF_OVERRIDE_STEP))
+        self.kf_val_lbl = QLabel("")
+        self.kf_val_lbl.setObjectName("SpinValue")
+        self.kf_val_lbl.setAlignment(Qt.AlignCenter)
+        self.kf_plus_btn = QPushButton("+")
+        self.kf_plus_btn.clicked.connect(lambda: self._step_kerf(+kc.KERF_OVERRIDE_STEP))
+        add_row("Width", stepper(self.kf_minus_btn, self.kf_val_lbl, self.kf_plus_btn))
+        self.kf_override_btn = QPushButton("OVERRIDE")
+        self.kf_override_btn.setCheckable(True)
+        self.kf_override_btn.clicked.connect(self._toggle_kerf_override)
+        self.kf_override_btn.setFixedSize(PANEL_CTRL_W, PANEL_BTN_H)
+        self._panel_btns.append(self.kf_override_btn)
+        add_row(None, self.kf_override_btn)
+        self._refresh_kerf_ui()
+
+        # LEAD-IN
+        add_header("LEAD-IN")
+        self.li_minus_btn = QPushButton("−")
+        self.li_minus_btn.clicked.connect(lambda: self._step_lead_in(-0.5))
+        self.li_val_lbl = QLabel(f"{self._lead_in_len:.1f} mm")
+        self.li_val_lbl.setObjectName("SpinValue")
+        self.li_val_lbl.setAlignment(Qt.AlignCenter)
+        self.li_plus_btn = QPushButton("+")
+        self.li_plus_btn.clicked.connect(lambda: self._step_lead_in(+0.5))
+        add_row("Length", stepper(self.li_minus_btn, self.li_val_lbl, self.li_plus_btn))
+        self.li_arc_btn = QPushButton("Arc")
+        self.li_line_btn = QPushButton("Line")
+        self.li_arc_btn.clicked.connect(lambda: self._set_lead_in_style("arc"))
+        self.li_line_btn.clicked.connect(lambda: self._set_lead_in_style("line"))
+        add_row("Style", pair(self.li_arc_btn, self.li_line_btn))
+        self._style_toggle(self.li_arc_btn, self.li_line_btn, self._lead_in_style)
+
+        # LEAD-OUT
+        add_header("LEAD-OUT")
+        self.lo_minus_btn = QPushButton("−")
+        self.lo_minus_btn.clicked.connect(lambda: self._step_lead_out(-0.5))
+        self.lo_val_lbl = QLabel(f"{self._lead_out_len:.1f} mm")
+        self.lo_val_lbl.setObjectName("SpinValue")
+        self.lo_val_lbl.setAlignment(Qt.AlignCenter)
+        self.lo_plus_btn = QPushButton("+")
+        self.lo_plus_btn.clicked.connect(lambda: self._step_lead_out(+0.5))
+        add_row("Length", stepper(self.lo_minus_btn, self.lo_val_lbl, self.lo_plus_btn))
+        self.lo_arc_btn = QPushButton("Arc")
+        self.lo_line_btn = QPushButton("Line")
+        self.lo_arc_btn.clicked.connect(lambda: self._set_lead_out_style("arc"))
+        self.lo_line_btn.clicked.connect(lambda: self._set_lead_out_style("line"))
+        add_row("Style", pair(self.lo_arc_btn, self.lo_line_btn))
+        self._style_toggle(self.lo_arc_btn, self.lo_line_btn, self._lead_out_style)
+
+        # MARKING
+        add_header("MARKING", "SectionTitleMark")
+        self.mk_light_btn = QPushButton("Light")
+        self.mk_heavy_btn = QPushButton("Heavy")
+        self.mk_light_btn.clicked.connect(lambda: self._set_marking_style("light"))
+        self.mk_heavy_btn.clicked.connect(lambda: self._set_marking_style("heavy"))
+        add_row("Depth", pair(self.mk_light_btn, self.mk_heavy_btn))
+        self._style_toggle_pair(self.mk_light_btn, self.mk_heavy_btn, self._marking_style == "light")
+
+        self.mk_info_lbl = QLabel("")
+        self.mk_info_lbl.setWordWrap(True)
+        # Monospace so the Air/Argon columns line up as a table; same size as the other info text.
+        self.mk_info_lbl.setStyleSheet(
+            f"color: {C_DIM}; font-family: 'IBM Plex Mono'; font-size: {PANEL_INFO_PT}pt;"
+        )
+        add_full(self.mk_info_lbl)
+
+        # NO-KERF CUTS
+        add_header("NO-KERF CUTS", "SectionTitleMagenta")
+        nk_note = QLabel("Open paths: no offset, no lead-in.")
+        nk_note.setObjectName("DimText")
+        nk_note.setStyleSheet(info_css)
+        add_full(nk_note)
+
+        # SHAPES
+        add_header("SHAPES")
+        mode_box = QWidget()
+        mode_row = QHBoxLayout(mode_box)
+        mode_row.setContentsMargins(0, 0, 0, 0)
+        mode_row.setSpacing(PANEL_CTL_GAP)
+        self.flip_mode_btn = QPushButton("FLIP SHAPE")
+        self.place_mode_btn = QPushButton("PLACE LEAD")
+        for b in (self.flip_mode_btn, self.place_mode_btn):
+            b.setFixedHeight(PANEL_BTN_H)
+            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            self._panel_btns.append(b)
+        self.flip_mode_btn.clicked.connect(lambda: self._set_mode("flip"))
+        self.place_mode_btn.clicked.connect(lambda: self._set_mode("place"))
+        mode_row.addWidget(self.flip_mode_btn)
+        mode_row.addWidget(self.place_mode_btn)
+        mode_box.setFixedHeight(PANEL_BTN_H)
+        self._ctl_boxes.append(mode_box)
+        add_full(mode_box)
+
+        self.sh_help = QLabel("")
+        self.sh_help.setStyleSheet(f"color: {C_FG}; font-family: 'IBM Plex Sans'; font-size: {PANEL_INFO_PT}pt;")
+        add_full(self.sh_help)
+        self._refresh_mode_ui()
+
+        self.counts_lbl = QLabel("")
+        self.counts_lbl.setWordWrap(True)
+        self.counts_lbl.setStyleSheet(f"color: {C_FG}; font-family: 'IBM Plex Sans'; font-size: {PANEL_INFO_PT}pt;")
+        add_full(self.counts_lbl)
+
+        panel.setRowStretch(self._panel_row, 1)
+        body.addWidget(panel_w, 0)
+        root.addLayout(body, 1)
+
 
     def _add_length_row(self, parent_layout, label_text: str, value: float, step_cb) -> QLabel:
         row = QHBoxLayout()
@@ -1280,6 +1439,37 @@ class CutSetupDialog(QDialog):
         if mg_c:
             parts.append(f"{mg_c} mark argon")
         self.counts_lbl.setText("  ".join(parts))
+
+    def _apply_panel_density(self) -> None:
+        """Full-size touch controls on 1080p; tighter rows on smaller screens (1280x720)."""
+        compact = self.height() < PANEL_COMPACT_BELOW_H
+        if compact == self._compact:
+            return
+        self._compact = compact
+        bh = PANEL_COMPACT_BTN_H if compact else PANEL_BTN_H
+        for b in self._step_btns:
+            b.setFixedSize(PANEL_STEP_W, bh)
+        for v in self._val_lbls:
+            v.setFixedHeight(bh)
+        for b in self._pair_btns:
+            b.setFixedHeight(bh)
+        self.kf_override_btn.setFixedSize(PANEL_CTRL_W, bh)
+        for b in (self.flip_mode_btn, self.place_mode_btn):
+            b.setFixedHeight(bh)
+        for box in self._ctl_boxes:
+            box.setFixedHeight(bh)
+        self.mat_combo.setMinimumHeight(bh)
+        self.mat_combo.setMaximumHeight(bh + 8)
+        for h in self._headers:
+            h.setContentsMargins(0, PANEL_COMPACT_SECTION_GAP if compact else PANEL_SECTION_GAP, 0, 0)
+        self._panel_grid.setVerticalSpacing(PANEL_COMPACT_ROW_GAP if compact else PANEL_ROW_GAP)
+        self._panel_grid.invalidate()
+        self._panel_grid.activate()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "_panel_grid"):
+            self._apply_panel_density()
 
     def _target_screen(self):
         """Screen QtPlasmaC is on (parent window), else this window's screen."""
