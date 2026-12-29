@@ -763,8 +763,8 @@ try:
                 except Exception:
                     pass
             try:
-                # The always-on overlay already draws the red laser crosshair
-                # in both modes; skip the cyan one so they are not doubled.
+                # The always-on overlay already draws the green laser crosshair
+                # in both modes; skip the fallback one so they are not doubled.
                 if getattr(_self, 'arcrunnerPreviewOverlay', None) is not None:
                     return
                 if not bool(hal.get_value('arcrunner.mode.out')):
@@ -797,8 +797,8 @@ try:
                 GL.glDisable(GL.GL_LIGHTING)
                 GL.glDisable(GL.GL_DEPTH_TEST)
                 GL.glLineWidth(2.0)
-                # Bright cyan, distinct from the torch cone.
-                GL.glColor3f(0.0, 1.0, 1.0)
+                # Green #00FF66, matching the green alignment laser.
+                GL.glColor3f(0.0, 1.0, 0.4)
                 GL.glBegin(GL.GL_LINES)
                 GL.glVertex3f(_x - _arm, _y, _z)
                 GL.glVertex3f(_x - _gap, _y, _z)

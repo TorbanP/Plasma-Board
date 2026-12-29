@@ -770,7 +770,7 @@ except Exception as _ar_sa_err:
 # ---- end ArcRunner SHEET ALIGN button ----
 
 # ---- ArcRunner preview overlay (preview_overlay.py) ----
-# Always-on live torch (#00FF66) and laser (#FF3B3B) crosshairs, LightBurn
+# Always-on live torch circle (#FF3B3B) and laser crosshair (#00FF66), LightBurn
 # STOCK layer outlines/hatched voids (#8A9A90), and saved table fixtures
 # (#5A7FA8, machine coordinates, 10 mm clearance warnings).
 # Initialized BEFORE PreviewGotoController so the amber tap-to-go marker

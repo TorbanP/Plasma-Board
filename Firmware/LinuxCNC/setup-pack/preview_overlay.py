@@ -16,10 +16,10 @@ PreviewGotoController so the amber tap-to-go pick marker always stays on top):
      nested used/void areas drawn as dim grey outlines with a subtle 45-deg
      hatch so they read as "no material here".
 
-  3. Live torch & laser crosshairs (machine coordinates, fixed on-screen px):
-     - Torch: phosphor green (#00FF66), 28 px arms + 6 px ring + center dot,
+  3. Live torch & laser markers (machine coordinates, fixed on-screen px):
+     - Torch: red (#FF3B3B), 26 px diameter circle, 2 px line + tiny center dot, no cross lines,
        matching glcanon's exact tool coordinate conversion.
-     - Laser: red (#FF3B3B), thinner (1.2 px), 20 px arms, no ring, shown
+     - Laser: green (#00FF66, matching the green alignment laser), thinner (1.2 px), 20 px arms, no ring, shown
        only when a laser offset (laserOffsetX/Y) is configured. Always drawn,
        in TORCH MODE and LASER MODE alike, because the physical laser is
        always on. Laser position = torch position - [LASER_OFFSET].
@@ -38,11 +38,11 @@ import time
 # ---------------------------------------------------------------------------
 # Colors (RGB 0..1)
 # ---------------------------------------------------------------------------
-COLOR_TORCH_HEX = "#00FF66"
-COLOR_TORCH_RGB = (0.0, 1.0, 0.4)
+COLOR_TORCH_HEX = "#FF3B3B"
+COLOR_TORCH_RGB = (1.0, 0.231, 0.231)
 
-COLOR_LASER_HEX = "#FF3B3B"
-COLOR_LASER_RGB = (1.0, 0.231, 0.231)
+COLOR_LASER_HEX = "#00FF66"
+COLOR_LASER_RGB = (0.0, 1.0, 0.4)
 
 COLOR_STOCK_HEX = "#8A9A90"
 COLOR_STOCK_RGB = (0.541, 0.604, 0.565)
@@ -588,7 +588,7 @@ def format_fixture_warning(hits, clearance_mm=FIXTURE_CLEARANCE_MM):
 # ---------------------------------------------------------------------------
 
 class PreviewOverlayController(object):
-    """Always-on preview overlay: live torch/laser crosshairs, STOCK layer,
+    """Always-on preview overlay: live torch circle and laser crosshair, STOCK layer,
     and saved fixtures (with non-blocking 10 mm clearance warnings)."""
 
     def __init__(self, handler, hal_mod, status_obj, linuxcnc_mod):
@@ -993,7 +993,7 @@ class PreviewOverlayController(object):
                         GL.glVertex3f(gx, gy, z_work_gl)
                     GL.glEnd()
 
-            # 3. Live laser crosshair (red #FF3B3B, thin 1.2 px, no ring, only when offset configured)
+            # 3. Live laser crosshair (green #00FF66, thin 1.2 px, no ring, only when offset configured)
             tx_gl, ty_gl, tz_gl = self._torch_position_gl(s)
             gpp = self._gl_per_px(GL, tx_gl, ty_gl, tz_gl)
 
@@ -1023,31 +1023,17 @@ class PreviewOverlayController(object):
                 GL.glVertex3f(lx_gl, ly_gl, tz_gl)
                 GL.glEnd()
 
-            # 4. Live torch crosshair (phosphor green #00FF66, 28 px arms + 6 px ring + center dot)
-            t_arm = 28.0 * gpp
-            t_ring = 6.0 * gpp
-            t_gap = 4.0 * gpp
+            # 4. Live torch marker (red #FF3B3B, 26 px circle, 2 px line + tiny center dot, no cross)
+            t_ring = 13.0 * gpp
             GL.glLineWidth(2.0)
             GL.glColor4f(COLOR_TORCH_RGB[0], COLOR_TORCH_RGB[1], COLOR_TORCH_RGB[2], 1.0)
-            # Ring
             GL.glBegin(GL.GL_LINE_LOOP)
-            for k in range(32):
-                a = 2.0 * math.pi * k / 32.0
+            for k in range(64):
+                a = 2.0 * math.pi * k / 64.0
                 GL.glVertex3f(tx_gl + t_ring * math.cos(a), ty_gl + t_ring * math.sin(a), tz_gl)
             GL.glEnd()
-            # Arms
-            GL.glBegin(GL.GL_LINES)
-            GL.glVertex3f(tx_gl - t_arm, ty_gl, tz_gl)
-            GL.glVertex3f(tx_gl - t_gap, ty_gl, tz_gl)
-            GL.glVertex3f(tx_gl + t_gap, ty_gl, tz_gl)
-            GL.glVertex3f(tx_gl + t_arm, ty_gl, tz_gl)
-            GL.glVertex3f(tx_gl, ty_gl - t_arm, tz_gl)
-            GL.glVertex3f(tx_gl, ty_gl - t_gap, tz_gl)
-            GL.glVertex3f(tx_gl, ty_gl + t_gap, tz_gl)
-            GL.glVertex3f(tx_gl, ty_gl + t_arm, tz_gl)
-            GL.glEnd()
-            # Crisp center dot matching stock tool pixel
-            GL.glPointSize(3.5)
+            # Tiny center dot at the exact torch position
+            GL.glPointSize(3.0)
             GL.glBegin(GL.GL_POINTS)
             GL.glVertex3f(tx_gl, ty_gl, tz_gl)
             GL.glEnd()
