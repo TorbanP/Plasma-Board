@@ -8,7 +8,11 @@
 #   - program loaded, not started:  JOB 0:00/<estimated total>, empty bar
 #   - running or paused:           JOB <elapsed job time>/<estimated total>,
 #                                  bar filled by progress through the program
-#   - finished:                    JOB <actual time>/<actual time>, full bar
+#   - finished:                    JOB <actual time>/<actual time>, full bar,
+#                                  until the feed or rapid override is changed;
+#                                  then the estimate for running it again
+#   - feed override not 100%:      " @150%" (amber) after the times, so it is
+#                                  clear the estimate follows the feed slider
 #   - no program / CLEAR:          JOB 0:00/0:00, empty bar (always visible)
 #
 # The estimate is built once per loaded file from LinuxCNC's G-code parser (the
@@ -386,6 +390,8 @@ class JobEstimateController:
         self._last_pierce = 0
         self._progress_floor = 0.0
         self._finished_elapsed = None
+        self._finished_ovr = None     # (feed, rapid) override when the job ended
+        self._finished_released = False
 
         # UI
         self._ui_ready = False
@@ -395,6 +401,7 @@ class JobEstimateController:
         self._bar_fill = None
         self._sep = None
         self._last_text = None
+        self._last_ovr = None
         self._last_bar = -1
         self._visible = None
 
@@ -595,6 +602,8 @@ class JobEstimateController:
         self._job_factor_end = None
         self._progress_floor = 0.0
         self._finished_elapsed = None
+        self._finished_ovr = None
+        self._finished_released = False
         self._last_pierce = 0
 
     # ------------------------------------------------------------ timing
@@ -853,6 +862,28 @@ class JobEstimateController:
         progress = done_est / total_est if total_est > 0 else 0.0
         return remaining, progress, cooldown
 
+    @staticmethod
+    def _ovr_suffix(p):
+        # ' @150%' when the feed override is not 100%, else ''
+        pct = int(round(p['feed_ovr'] * 100.0))
+        return '' if pct == 100 else ' @{}%'.format(pct)
+
+    def _finished_display_released(self, p):
+        # True once the feed/rapid override has been changed since the job ended.
+        # The finished readout (actual/actual) is kept until then; after an
+        # override change the operator is looking at what the next run will take,
+        # so the idle estimate (which follows the override) is shown instead.
+        if self._finished_released:
+            return True
+        cur = (p['feed_ovr'], p['rapid_ovr'])
+        if self._finished_ovr is None:
+            self._finished_ovr = cur
+            return False
+        if abs(cur[0] - self._finished_ovr[0]) > 1e-6 or abs(cur[1] - self._finished_ovr[1]) > 1e-6:
+            self._finished_released = True
+            return True
+        return False
+
     # ------------------------------------------------------------ UI
     def _ensure_ui(self):
         if self._ui_ready:
@@ -876,6 +907,15 @@ class JobEstimateController:
                 'font-family: "IBM Plex Mono"; font-size: 9.5pt; font-weight: 500; '
                 'color: #5cff8d; background: transparent; padding: 1px 2px;')
             lay.addWidget(lbl)
+            # Amber " @150%" tag, shown only while the feed override is not 100%.
+            ovr = QLabel('', container)
+            ovr.setObjectName('arcrunner_job_ovr_label')
+            ovr.setAlignment(Qt.AlignVCenter | Qt.AlignLeft)
+            ovr.setStyleSheet(
+                'font-family: "IBM Plex Mono"; font-size: 9.5pt; font-weight: 500; '
+                'color: #FFB000; background: transparent; padding: 1px 0px;')
+            ovr.setVisible(False)
+            lay.addWidget(ovr)
             bar = QFrame(container)
             bar.setObjectName('arcrunner_job_bar')
             bar.setFixedSize(64, 10)
@@ -914,6 +954,7 @@ class JobEstimateController:
             sb.insertPermanentWidget(idx + 1, container)
             self._container = container
             self._label = lbl
+            self._ovr_label = ovr
             self._bar = bar
             self._bar_fill = fill
             self._sep = sep
@@ -922,7 +963,7 @@ class JobEstimateController:
         except Exception:
             return False
 
-    def _show(self, visible, text=None, frac=0.0, tooltip=''):
+    def _show(self, visible, text=None, frac=0.0, tooltip='', ovr_text=''):
         if not self._ensure_ui():
             return
         if visible != self._visible:
@@ -934,6 +975,10 @@ class JobEstimateController:
         if text != self._last_text:
             self._label.setText(text)
             self._last_text = text
+        if self._ovr_label is not None and (ovr_text or '') != self._last_ovr:
+            self._ovr_label.setText(ovr_text or '')
+            self._ovr_label.setVisible(bool(ovr_text))
+            self._last_ovr = ovr_text or ''
         val = max(0, min(1000, int(round(frac * 1000))))
         if val != self._last_bar:
             self._bar_fill.setGeometry(1, 1, int(round(62 * val / 1000.0)), 8)
@@ -950,10 +995,10 @@ class JobEstimateController:
             pass
         if not self._refresh_program():
             # Always visible: no program, or the program was cleared.
-            self._show(True, 'JOB 0:00/0:00', 0.0, 'Job time: no program loaded.')
+            self._show(True, 'JOB 0:00/0:00', 0.0, 'Job time: no program loaded.', '')
             return
         if self._timeline is None:
-            self._show(True, 'JOB --:--', 0.0, 'Job time estimate: this program could not be parsed.')
+            self._show(True, 'JOB --:--', 0.0, 'Job time estimate: this program could not be parsed.', '')
             return
 
         p = self._params()
@@ -966,11 +1011,19 @@ class JobEstimateController:
             if not self._job_seen:
                 self._job_seen = True
                 self._job_done = False
+                self._finished_ovr = None
+                self._finished_released = False
                 self._progress_floor = 0.0
                 self._start_samples = []
                 self._end_samples = []
                 self._job_factor_start = None
                 self._job_factor_end = None
+            elif self._job_done:
+                # running the same program again: leave the finished readout
+                self._job_done = False
+                self._finished_ovr = None
+                self._finished_released = False
+                self._progress_floor = 0.0
             self._track_states(state, paused, True, p)
         else:
             self._last_state = state
@@ -999,15 +1052,23 @@ class JobEstimateController:
             total = elapsed + remaining
             text = 'JOB {}/{}'.format(format_ms(elapsed), format_ms(total))
             tip = self._tooltip(p, ncuts, cooldown, paused, learned_note)
-            self._show(True, text, progress, tip)
-        elif self._job_done and self._finished_elapsed is not None:
+            self._show(True, text, progress, tip, self._ovr_suffix(p))
+        elif (self._job_done and self._finished_elapsed is not None
+              and not self._finished_display_released(p)):
             e = self._finished_elapsed
             text = 'JOB {}/{}'.format(format_ms(e), format_ms(e))
-            self._show(True, text, 1.0, 'Last job finished in {} (including pauses).'.format(format_ms(e)))
+            self._show(True, text, 1.0,
+                       'Last job finished in {} (including pauses).\n'
+                       'Change the feed override to see the estimate for the next run.'.format(format_ms(e)))
         else:
             remaining, _progress, cooldown = self._remaining(p, False, False, state, now_wall)
             text = 'JOB 0:00/{}'.format(format_ms(remaining))
-            self._show(True, text, 0.0, self._tooltip(p, ncuts, cooldown, False, learned_note))
+            tip = self._tooltip(p, ncuts, cooldown, False, learned_note)
+            if self._job_done and self._finished_elapsed is not None:
+                tip = ('Estimate for running this program again.\n'
+                       'Last job finished in {} (including pauses).\n'.format(
+                           format_ms(self._finished_elapsed)) + tip)
+            self._show(True, text, 0.0, tip, self._ovr_suffix(p))
 
     def _tooltip(self, p, ncuts, cooldown, paused, learned_note):
         lines = [
