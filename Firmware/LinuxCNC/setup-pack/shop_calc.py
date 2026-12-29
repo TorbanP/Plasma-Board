@@ -404,25 +404,29 @@ class CalcController:
                 b.setEnabled(True)
 
     def open_calc(self):
-        if self.dialog is not None:
+        # One calculator is created and reused for the whole session. It is
+        # hidden on EXIT, never deleted: the stock Calculator connects STATUS
+        # 'all-homed' / 'not-all-homed' to lambdas that touch its own buttons,
+        # and those connections cannot be removed, so deleting the dialog made
+        # the next homing raise "wrapped C/C++ object ... has been deleted".
+        d = self.dialog
+        if d is not None:
             try:
-                if self.dialog.isVisible():
-                    self.dialog.raise_()
-                    self.dialog.activateWindow()
-                    return self.dialog
+                d.isVisible()
             except RuntimeError:
-                self.dialog = None
-        if self._cls is None:
-            self._cls = _make_calc_class()
-        parent = None
-        try:
-            if isinstance(self.h.w, QWidget):
-                parent = self.h.w
-        except Exception:
+                d = self.dialog = None
+        if d is None:
+            if self._cls is None:
+                self._cls = _make_calc_class()
             parent = None
-        d = self._cls(parent)
-        d.setAttribute(Qt.WA_DeleteOnClose, True)
-        self.dialog = d
+            try:
+                if isinstance(self.h.w, QWidget):
+                    parent = self.h.w
+            except Exception:
+                parent = None
+            d = self._cls(parent)
+            d.setAttribute(Qt.WA_DeleteOnClose, False)
+            self.dialog = d
         d.show()
         d.raise_()
         d.activateWindow()
