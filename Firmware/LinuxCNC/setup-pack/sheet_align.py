@@ -172,11 +172,24 @@ class SheetAlignController:
         return 'Sheet rotation {:.2f}\u00b0 is active. Tap to reset the alignment (rotation 0, origin kept)'.format(self.rotation())
 
     def message(self, text, error=False):
-        kind = self.linuxcnc.OPERATOR_ERROR if error else self.linuxcnc.OPERATOR_TEXT
-        try:
-            self.STATUS.emit('error', kind, text)
-        except Exception:
-            pass
+        # Errors still raise QtPlasmaC's operator pop-up so they get noticed.
+        # Normal confirmations go to the status bar for a few seconds and then
+        # clear themselves, so the operator never has to dismiss them.
+        shown = False
+        if not error:
+            try:
+                sb = self.h.w.statusbar
+                if sb is not None:
+                    sb.showMessage(text, 8000)
+                    shown = True
+            except Exception:
+                shown = False
+        if not shown:
+            kind = self.linuxcnc.OPERATOR_ERROR if error else self.linuxcnc.OPERATOR_TEXT
+            try:
+                self.STATUS.emit('error', kind, text)
+            except Exception:
+                pass
         try:
             self.STATUS.emit('update-machine-log', text, 'TIME')
         except Exception:
