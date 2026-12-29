@@ -985,3 +985,13 @@ try:
 except Exception:
     pass
 # ---- end ArcRunner plasma machine selector ----
+
+# ---- ArcRunner preview tap-to-go ----
+# Keeps PreviewGotoController built, disarms if machine leaves ready state,
+# and restores G91/task mode after a move completes.
+try:
+    if getattr(self, 'arcrunnerPreviewGoto', None) is not None:
+        self.arcrunnerPreviewGoto.tick()
+except Exception:
+    pass
+# ---- end ArcRunner preview tap-to-go ----

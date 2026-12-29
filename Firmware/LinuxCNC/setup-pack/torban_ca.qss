@@ -352,3 +352,72 @@ QComboBox#material_selector QAbstractItemView QScrollBar::sub-line:vertical {
     background-color: #CC8D00;
     border: 1px solid #CC8D00;
 }
+
+/* ArcRunner preview tap-to-go (preview_goto.py) */
+#preview_goto_btn {
+    color: #00FF66;
+    background-color: #0A0F0D;
+    border: 1px solid #00FF66;
+    border-radius: 3px;
+    padding: 0px;
+}
+#preview_goto_btn:hover {
+    background-color: #13221B;
+}
+#preview_goto_btn:checked {
+    color: #050906;
+    background-color: #00FF66;
+    border: 1px solid #00FF66;
+}
+#preview_goto_btn:checked:pressed {
+    background-color: #00CC52;
+}
+#preview_goto_panel {
+    background-color: rgba(10, 15, 13, 238);
+    border: 2px solid #00FF66;
+    border-radius: 6px;
+}
+#preview_goto_coords {
+    color: #00FF66;
+    background-color: transparent;
+    border: none;
+    font-family: "IBM Plex Mono";
+    font-size: 16px;
+    font-weight: 700;
+    padding: 0px 8px 0px 4px;
+}
+#preview_goto_laser, #preview_goto_torch {
+    color: #0A0F0D;
+    background-color: #FFB000;
+    border: 1px solid #FFB000;
+    border-radius: 4px;
+    font-family: "Oxanium";
+    font-size: 14px;
+    font-weight: 700;
+    padding: 6px 14px;
+}
+#preview_goto_laser:hover, #preview_goto_torch:hover {
+    background-color: #FFC233;
+    border: 1px solid #FFC233;
+}
+#preview_goto_laser:pressed, #preview_goto_torch:pressed {
+    background-color: #CC8D00;
+    border: 1px solid #CC8D00;
+}
+#preview_goto_cancel {
+    color: #00FF66;
+    background-color: #0A0F0D;
+    border: 1px solid #00FF66;
+    border-radius: 4px;
+    font-family: "Oxanium";
+    font-size: 14px;
+    font-weight: 700;
+    padding: 6px 14px;
+}
+#preview_goto_cancel:hover {
+    background-color: #13221B;
+}
+#preview_goto_cancel:pressed {
+    background-color: #00FF66;
+    color: #050906;
+}

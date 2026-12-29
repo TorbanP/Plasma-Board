@@ -449,6 +449,13 @@ fi
 cp -f "$PACK_DIR/sheet_align.py" "$CFG/sheet_align.py"
 echo "Sheet alignment button -> $CFG/sheet_align.py"
 
+# preview_goto.py: safe one-shot preview tap-to-go target button (imported by qtplasmac_custom.py).
+if [ -f "$CFG/preview_goto.py" ] && ! cmp -s "$PACK_DIR/preview_goto.py" "$CFG/preview_goto.py"; then
+    backup "$CFG/preview_goto.py"
+fi
+cp -f "$PACK_DIR/preview_goto.py" "$CFG/preview_goto.py"
+echo "Preview tap-to-go button -> $CFG/preview_goto.py"
+
 # tip_change.py: tip-change consumable-life reset prompts (imported by qtplasmac_custom.py).
 if [ -f "$CFG/tip_change.py" ] && ! cmp -s "$PACK_DIR/tip_change.py" "$CFG/tip_change.py"; then
     backup "$CFG/tip_change.py"
@@ -956,6 +963,7 @@ echo "  - dynamic button labels -> $CFG/qtplasmac_custom.py, $CFG/user_periodic.
 echo "  - plasma duty-cycle limiter -> $CFG/duty_cycle.py (status bar readout + rolling 10-min history)"
 echo "  - job time estimate -> $CFG/job_estimate.py (status bar JOB elapsed/total + progress bar)"
 echo "  - axis GO buttons -> $CFG/axis_goto.py (GO beside each DRO 0 button, touch number pad)"
+echo "  - preview tap-to-go -> $CFG/preview_goto.py (target button under Z in preview strip, amber MOVE panel)"
 echo "  - tip-change reset prompts -> $CFG/tip_change.py (after CHANGE TIP, and at CYCLE START)"
 echo "  - mode latch + units watcher + duty-cycle HAL gate -> $CFG/arcrunner_postgui.hal (loaded by POSTGUI_HALFILE)"
 echo

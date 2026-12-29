@@ -768,3 +768,27 @@ except Exception as _ar_sa_err:
     except Exception:
         pass
 # ---- end ArcRunner SHEET ALIGN button ----
+
+# ---- ArcRunner preview tap-to-go (preview_goto.py) ----
+# Adds a checkable target button under Z in the preview right-edge strip.
+# One-shot pick shows a crosshair and a floating MOVE panel at the bottom of
+# the preview; machine motion happens only on an explicit amber MOVE press.
+try:
+    import os as _ar_pg_os
+    import sys as _ar_pg_sys
+    _ar_pg_dir = getattr(self.PATHS, 'CONFIGPATH', '') or _ar_pg_os.getcwd()
+    if _ar_pg_dir and _ar_pg_dir not in _ar_pg_sys.path:
+        _ar_pg_sys.path.insert(0, _ar_pg_dir)
+    import preview_goto as _ar_pg_mod
+    try:
+        _ar_pg_action = ACTION
+    except NameError:
+        _ar_pg_action = None
+    self.arcrunnerPreviewGoto = _ar_pg_mod.PreviewGotoController(self, hal, STATUS, linuxcnc, _ar_pg_action)
+except Exception as _ar_pg_err:
+    self.arcrunnerPreviewGoto = None
+    try:
+        STATUS.emit('update-machine-log', 'Preview Go-To init error: {}'.format(_ar_pg_err), 'TIME')
+    except Exception:
+        pass
+# ---- end ArcRunner preview tap-to-go ----
