@@ -12,8 +12,8 @@
 # not run and the calculator opens instead.
 #
 # The calculator is modal, stays on top and is centred on the 1920x1080 screen.
-# Apply is hidden because there is nothing to apply the result to; CANCEL stays
-# and closes the calculator. It is shown non-blocking (show, not exec_), so the
+# Apply is hidden because there is nothing to apply the result to; EXIT, directly
+# below the = key, closes the calculator. It is shown non-blocking (show, not exec_), so the
 # screen keeps updating while it is open.
 #
 # Axis positions: LinuxCNC's calculator has one "AXIS X" tool button whose
@@ -106,14 +106,6 @@ QDialog#arcrunner_calc QToolButton::menu-indicator {{
     subcontrol-origin: padding;
     right: 6px;
 }}
-QDialog#arcrunner_calc QPushButton#arcrunner_calc_cancel {{
-    color: {estop};
-    border-color: {estop};
-    font-family: "IBM Plex Sans", sans-serif;
-    font-size: 18pt;
-    width: 150px;
-    min-width: 150px;
-}}
 QDialog#arcrunner_calc QMenu {{
     color: {fg};
     background-color: {bg};
@@ -123,7 +115,7 @@ QDialog#arcrunner_calc QMenu {{
 }}
 QDialog#arcrunner_calc QMenu::item {{ padding: 10px 30px; }}
 QDialog#arcrunner_calc QMenu::item:selected {{ color: {bg}; background-color: {hl}; }}
-'''.format(fg=FG, hl=HL, bg=BG, bgalt=BG_ALT, frame=FRAME, estop=ESTOP,
+'''.format(fg=FG, hl=HL, bg=BG, bgalt=BG_ALT, frame=FRAME,
            kw=KEY_W, kh=KEY_H)
 
 # The display's edit menu is a popup. Its own stylesheet is set on it so the
@@ -171,15 +163,26 @@ def _make_calc_class():
             self.setWindowFlags((self.windowFlags() | Qt.Dialog
                                  | Qt.WindowStaysOnTopHint)
                                 & ~Qt.WindowContextHelpButtonHint)
-            # CANCEL stays and closes the calculator.
+            # Remove the stock bottom button box. EXIT sits directly below "=",
+            # which is the unused right-hand cell of the conversion row.
+            self.layout().removeWidget(self.bBox)
             for b in self.bBox.buttons():
-                if self.bBox.buttonRole(b) == QDialogButtonBox.RejectRole:
-                    b.setText('CANCEL')
-                    b.setObjectName('arcrunner_calc_cancel')
-            self.bBox.setLayoutDirection(Qt.LeftToRight)
+                b.hide()
+            self.bBox.hide()
+            grid = self._grid()
+            row, col, rowspan, colspan = grid.getItemPosition(grid.indexOf(self.equalButton))
+            assert grid.itemAtPosition(row + rowspan, col) is None
+            self.exitButton = QPushButton('EXIT', self)
+            self.exitButton.setObjectName('arcrunner_calc_exit')
+            self.exitButton.setSizePolicy(self.equalButton.sizePolicy())
+            # Enter/Return must keep calculating, not close the calculator.
+            self.exitButton.setAutoDefault(False)
+            self.exitButton.clicked.connect(self.reject)
+            grid.addWidget(self.exitButton, row + rowspan, col, 1, colspan)
             self._replace_axis_button()
             for b in self.findChildren(QPushButton) + self.findChildren(QToolButton):
                 b.setFocusPolicy(Qt.NoFocus)
+            self.layout().invalidate()
             self.setStyleSheet(CALC_QSS)
             # Apply has nothing to apply to in a standalone calculator: hide it.
             # (Done after setStyleSheet, which shows the button box buttons again.)
@@ -264,17 +267,19 @@ def _make_calc_class():
             self.display.setText(str(digitValue))
 
         def hide_apply(self):
+            self.bBox.hide()
             for b in self.bBox.buttons():
-                if self.bBox.buttonRole(b) == QDialogButtonBox.AcceptRole and not b.isHidden():
+                if not b.isHidden():
                     b.hide()
 
         def keyPressEvent(self, event):
-            # Escape closes the calculator like CANCEL.
+            # Escape closes the calculator like EXIT.
             super().keyPressEvent(event)
 
         def showEvent(self, event):
             super().showEvent(event)
             self.axisButton.hide()
+            self.hide_apply()
             self._sync_axis_enabled()
             self.adjustSize()
             centre_on_screen(self)
