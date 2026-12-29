@@ -74,14 +74,9 @@ PANEL_COL_GAP = 16       # gap between label column and controls column
 PANEL_CTRL_W = PANEL_W - PANEL_LABEL_W - PANEL_COL_GAP   # controls column width (380)
 PANEL_CTL_GAP = 8        # gap inside - value + and Arc/Line pairs
 PANEL_STEP_W = 64        # - and + buttons
-PANEL_BTN_H = 44         # touch-friendly control height (full-size screens)
+PANEL_BTN_H = 44         # touch-friendly control height
 PANEL_ROW_GAP = 6
 PANEL_SECTION_GAP = 10   # extra space above each section header
-# Smaller screens (e.g. 1280x720): same grid, tighter rows so nothing is clipped
-PANEL_COMPACT_BTN_H = 32
-PANEL_COMPACT_ROW_GAP = 2
-PANEL_COMPACT_SECTION_GAP = 3
-PANEL_COMPACT_BELOW_H = 900   # dialog height under which compact metrics are used
 PANEL_INFO_PT = 10.5     # one size for all info lines
 
 
@@ -132,7 +127,7 @@ class CutCanvasWidget(QWidget):
         super().__init__(parent)
         self._on_flip = on_flip_callback
         self._on_place = on_place_callback
-        self._mode = "flip"  # "flip" (FLIP SHAPE) | "place" (PLACE LEAD)
+        self._mode = "place"  # "place" (PLACE LEAD, default) | "flip" (FLIP SHAPE)
         self._result: Optional[kc.FilterResult] = None
         self._hover_id: Optional[int] = None
         self._scale = 1.0
@@ -141,7 +136,7 @@ class CutCanvasWidget(QWidget):
         self._bx0 = 0.0
         self._by1 = 0.0
         self.setMouseTracking(True)
-        self.setMinimumSize(320, 200)
+        self.setMinimumSize(640, 520)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
     def set_result(self, result: kc.FilterResult) -> None:
@@ -592,14 +587,12 @@ class CutCanvasWidget(QWidget):
 class LegendWidget(QWidget):
     """Colour legend under the preview.
 
-    Larger than the original 9 pt / 26 px bar (about 1.5x) now that CUT SETUP is
-    full screen. Draws on one row when it fits, otherwise on two tidy rows, and
-    scales back down (never below the old size) if even two rows would not fit,
-    e.g. on a 1280x720 screen.
+    1.5x the original 9 pt / 26 px bar, always drawn on one row.
+    CUT SETUP is designed for the 1920x1080 touchscreen only.
     """
 
     BASE_PT = 9.0
-    BIG = 1.5
+    SCALE = 1.5
     ITEMS = [
         ("line", C_OUT, "Outside", None),
         ("line", C_IN, "Inside", None),
@@ -614,15 +607,12 @@ class LegendWidget(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._scale = self.BIG
-        self._rows: List[List[tuple]] = [list(self.ITEMS)]
-        self._row_h = 39.0
-        self.setFixedHeight(40)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self._measure()
 
-    def _font(self, s: float) -> QFont:
+    def _font(self) -> QFont:
         f = QFont("IBM Plex Sans")
-        f.setPointSizeF(self.BASE_PT * s)
+        f.setPointSizeF(self.BASE_PT * self.SCALE)
         return f
 
     def _item_w(self, fm, item, s: float) -> float:
@@ -630,60 +620,29 @@ class LegendWidget(QWidget):
         sym = {"line": 22 * s + 5 * s, "pierce": 13 * s, "dimple": 17 * s}[kind]
         return sym + fm.horizontalAdvance(label)
 
-    def _row_w(self, fm, row, s: float) -> float:
-        if not row:
-            return 0.0
-        return 6 * s + sum(self._item_w(fm, it, s) for it in row) + 13 * s * (len(row) - 1) + 4
-
-    def _plan(self, width: int):
-        from PyQt5.QtGui import QFontMetricsF
-        avail = max(10, width)
-        s = self.BIG
-        while True:
-            fm = QFontMetricsF(self._font(s))
-            if self._row_w(fm, self.ITEMS, s) <= avail:
-                return s, [list(self.ITEMS)]
-            best = None
-            for k in range(1, len(self.ITEMS)):
-                a, b = self.ITEMS[:k], self.ITEMS[k:]
-                w = max(self._row_w(fm, a, s), self._row_w(fm, b, s))
-                if best is None or w < best[0]:
-                    best = (w, [list(a), list(b)])
-            if best[0] <= avail or s <= 1.0 + 1e-6:
-                return s, best[1]
-            s = max(1.0, round(s - 0.05, 2))
-
     def content_right(self) -> float:
-        """Right edge (px) of the widest legend row as last laid out."""
+        """Right edge (px) of the legend row."""
         from PyQt5.QtGui import QFontMetricsF
-        fm = QFontMetricsF(self._font(self._scale))
-        return max(self._row_w(fm, r, self._scale) for r in self._rows)
+        s = self.SCALE
+        fm = QFontMetricsF(self._font())
+        return 6 * s + sum(self._item_w(fm, it, s) for it in self.ITEMS) + 13 * s * (len(self.ITEMS) - 1) + 4
 
-    def _relayout(self) -> None:
+    def _measure(self) -> None:
         from PyQt5.QtGui import QFontMetricsF
-        s, rows = self._plan(self.width())
-        self._scale, self._rows = s, rows
-        fm = QFontMetricsF(self._font(s))
-        self._row_h = max(26 * s, fm.height() + 8 * s)
-        h = int(round(self._row_h * len(rows) + 4))
-        if self.minimumHeight() != h or self.maximumHeight() != h:
-            self.setFixedHeight(h)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._relayout()
+        fm = QFontMetricsF(self._font())
+        self._row_h = max(26 * self.SCALE, fm.height() + 8 * self.SCALE)
+        self.setFixedHeight(int(round(self._row_h + 4)))
 
     def paintEvent(self, event):
-        self._relayout()
-        s = self._scale
+        s = self.SCALE
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
-        p.setFont(self._font(s))
+        p.setFont(self._font())
         fm = p.fontMetrics()
         gap = 13 * s
         line_w = 22 * s
-        for ri, row in enumerate(self._rows):
-            y = 2 + self._row_h * ri + self._row_h / 2.0
+        for row in (self.ITEMS,):
+            y = 2 + self._row_h / 2.0
             base = y + (fm.ascent() - fm.descent()) / 2.0
             for_x = 6 * s
             x = for_x
@@ -782,7 +741,7 @@ class CutSetupDialog(QDialog):
             int(k): (float(v[0]), float(v[1])) for k, v in (placements or {}).items()
         }
         self._marking_style = "heavy" if str(marking_style or "light").strip().lower() == "heavy" else "light"
-        self._mode = "flip"
+        self._mode = "place"  # PLACE LEAD is the default mode
         self._result: Optional[kc.FilterResult] = None
 
         self._apply_style()
@@ -941,20 +900,6 @@ class CutSetupDialog(QDialog):
         self.legend = LegendWidget()
         left.addWidget(self.canvas, 1)
         left.addWidget(self.legend, 0)
-        # Footer
-        foot = QHBoxLayout()
-        foot.setContentsMargins(0, 4, 0, 0)
-        cancel_btn = QPushButton("CANCEL")
-        cancel_btn.setObjectName("CancelBtn")
-        cancel_btn.clicked.connect(self.reject)
-        apply_btn = QPushButton("APPLY")
-        apply_btn.setObjectName("ApplyBtn")
-        apply_btn.clicked.connect(self.accept)
-        foot.addWidget(cancel_btn)
-        foot.addStretch(1)
-        foot.addWidget(apply_btn)
-        left.addSpacing(6)
-        left.addLayout(foot)
 
         body.addLayout(left, 1)
 
@@ -982,7 +927,6 @@ class CutSetupDialog(QDialog):
         self._headers: List[QLabel] = []
         self._ctl_boxes: List[QWidget] = []
         self._panel_grid = panel
-        self._compact: Optional[bool] = None
 
         def add_full(w):
             panel.addWidget(w, self._panel_row, 0, 1, 2)
@@ -1159,13 +1103,14 @@ class CutSetupDialog(QDialog):
             self._panel_btns.append(b)
         self.flip_mode_btn.clicked.connect(lambda: self._set_mode("flip"))
         self.place_mode_btn.clicked.connect(lambda: self._set_mode("place"))
-        mode_row.addWidget(self.flip_mode_btn)
         mode_row.addWidget(self.place_mode_btn)
+        mode_row.addWidget(self.flip_mode_btn)
         mode_box.setFixedHeight(PANEL_BTN_H)
         self._ctl_boxes.append(mode_box)
         add_full(mode_box)
 
         self.sh_help = QLabel("")
+        self.canvas.set_mode(self._mode)
         self.sh_help.setStyleSheet(f"color: {C_FG}; font-family: 'IBM Plex Sans'; font-size: {PANEL_INFO_PT}pt;")
         add_full(self.sh_help)
         self._refresh_mode_ui()
@@ -1176,6 +1121,28 @@ class CutSetupDialog(QDialog):
         add_full(self.counts_lbl)
 
         panel.setRowStretch(self._panel_row, 1)
+        self._panel_row += 1
+        # CANCEL (left) and APPLY (right) side by side at the bottom of the right
+        # control column, filling the column width, so a right-handed operator can
+        # rest a hand on the right edge of the touchscreen. Nothing sits under the
+        # preview except the legend, so the preview grows down into that space.
+        btn_box = QWidget()
+        btn_row = QHBoxLayout(btn_box)
+        btn_row.setContentsMargins(0, 0, 0, 0)
+        btn_row.setSpacing(PANEL_CTL_GAP + 8)
+        cancel_btn = QPushButton("CANCEL")
+        cancel_btn.setObjectName("CancelBtn")
+        cancel_btn.clicked.connect(self.reject)
+        apply_btn = QPushButton("APPLY")
+        apply_btn.setObjectName("ApplyBtn")
+        apply_btn.clicked.connect(self.accept)
+        for b in (cancel_btn, apply_btn):
+            b.setFixedHeight(54)
+            b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        btn_row.addWidget(cancel_btn, 1)
+        btn_row.addWidget(apply_btn, 1)
+        btn_box.setFixedHeight(54)
+        panel.addWidget(btn_box, self._panel_row, 0, 1, 2)
         body.addWidget(panel_w, 0)
         root.addLayout(body, 1)
 
@@ -1243,7 +1210,7 @@ class CutSetupDialog(QDialog):
     def _refresh_mode_ui(self) -> None:
         self._style_toggle_pair(self.flip_mode_btn, self.place_mode_btn, self._mode == "flip")
         if self._mode == "place":
-            self.sh_help.setText("Touch on or near a closed shape to\nmove its lead-in and lead-out there.")
+            self.sh_help.setText("Touch a closed shape where you want\nits lead-in and lead-out.")
         else:
             self.sh_help.setText("Touch a closed shape to switch it\nbetween outside and inside.")
 
@@ -1439,37 +1406,6 @@ class CutSetupDialog(QDialog):
         if mg_c:
             parts.append(f"{mg_c} mark argon")
         self.counts_lbl.setText("  ".join(parts))
-
-    def _apply_panel_density(self) -> None:
-        """Full-size touch controls on 1080p; tighter rows on smaller screens (1280x720)."""
-        compact = self.height() < PANEL_COMPACT_BELOW_H
-        if compact == self._compact:
-            return
-        self._compact = compact
-        bh = PANEL_COMPACT_BTN_H if compact else PANEL_BTN_H
-        for b in self._step_btns:
-            b.setFixedSize(PANEL_STEP_W, bh)
-        for v in self._val_lbls:
-            v.setFixedHeight(bh)
-        for b in self._pair_btns:
-            b.setFixedHeight(bh)
-        self.kf_override_btn.setFixedSize(PANEL_CTRL_W, bh)
-        for b in (self.flip_mode_btn, self.place_mode_btn):
-            b.setFixedHeight(bh)
-        for box in self._ctl_boxes:
-            box.setFixedHeight(bh)
-        self.mat_combo.setMinimumHeight(bh)
-        self.mat_combo.setMaximumHeight(bh + 8)
-        for h in self._headers:
-            h.setContentsMargins(0, PANEL_COMPACT_SECTION_GAP if compact else PANEL_SECTION_GAP, 0, 0)
-        self._panel_grid.setVerticalSpacing(PANEL_COMPACT_ROW_GAP if compact else PANEL_ROW_GAP)
-        self._panel_grid.invalidate()
-        self._panel_grid.activate()
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if hasattr(self, "_panel_grid"):
-            self._apply_panel_density()
 
     def _target_screen(self):
         """Screen QtPlasmaC is on (parent window), else this window's screen."""
