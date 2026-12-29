@@ -325,7 +325,7 @@ layout = [
     keep("NORMAL\\CUT", "normal-cut"),
     # Row 4: BOX FRAME was FRAME (FRAMING before that). BAND FRAME runs
     # %./band_frame.py, a no-op; qtplasmac_custom.py does the work on press.
-    keep_renamed(["FRAME", "FRAMING"], "BOX\\FRAME", "framing"),
+    keep_renamed(["FRAME", "FRAMING"], "BOX\\FRAME", "framing f10000 usecurrentzheight"),
     ("BAND\\FRAME", "%./band_frame.py"),
     # Row 5: CHANGE TIP was CHANGE CONS. SAFE PARK was PARK.
     keep_renamed(["CHANGE\\CONS"], "CHANGE\\TIP", "change-consumables"),
@@ -450,6 +450,17 @@ if [ -f "$CFG/shop_calc.py" ] && ! cmp -s "$PACK_DIR/shop_calc.py" "$CFG/shop_ca
 fi
 cp -f "$PACK_DIR/shop_calc.py" "$CFG/shop_calc.py"
 echo "CALC calculator button -> $CFG/shop_calc.py"
+
+# frame_speed.py: FRAME SPEED setting on the SETTINGS tab (imported by qtplasmac_custom.py).
+if [ ! -f "$PACK_DIR/frame_speed.py" ]; then
+    echo "Missing $PACK_DIR/frame_speed.py"
+    exit 1
+fi
+if [ -f "$CFG/frame_speed.py" ] && ! cmp -s "$PACK_DIR/frame_speed.py" "$CFG/frame_speed.py"; then
+    backup "$CFG/frame_speed.py"
+fi
+cp -f "$PACK_DIR/frame_speed.py" "$CFG/frame_speed.py"
+echo "FRAME SPEED setting -> $CFG/frame_speed.py"
 
 # sheet_align.py: ArcRunner SHEET ALIGN flow on the DRO laser button (imported by qtplasmac_custom.py).
 if [ -f "$CFG/sheet_align.py" ] && ! cmp -s "$PACK_DIR/sheet_align.py" "$CFG/sheet_align.py"; then

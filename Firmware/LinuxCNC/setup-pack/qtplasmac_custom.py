@@ -840,3 +840,27 @@ except Exception as _ar_pg_err:
     except Exception:
         pass
 # ---- end ArcRunner preview tap-to-go ----
+
+# ---- ArcRunner FRAME SPEED (frame_speed.py) ----
+# Adds the FRAME SPEED setting (- / value / +) at the bottom of the GUI SETTINGS
+# column on the SETTINGS tab, saved as [ARCRUNNER] FRAME_SPEED in the prefs.
+# This file runs before QtPlasmaC sets up the user buttons, so the controller
+# wraps self.user_button_setup() and sets self.frFeed from FRAME SPEED after
+# every call: at startup and after each user button SAVE or RELOAD.
+# BOX FRAME and BAND FRAME both use self.frFeed through frame_job().
+# user_periodic.py calls self.arcrunnerFrameSpeed.tick() to follow MM / INCH.
+try:
+    import os as _ar_fs_os
+    import sys as _ar_fs_sys
+    _ar_fs_dir = getattr(self.PATHS, 'CONFIGPATH', '') or _ar_fs_os.getcwd()
+    if _ar_fs_dir and _ar_fs_dir not in _ar_fs_sys.path:
+        _ar_fs_sys.path.insert(0, _ar_fs_dir)
+    import frame_speed as _ar_fs_mod
+    self.arcrunnerFrameSpeed = _ar_fs_mod.FrameSpeedController(self, STATUS)
+except Exception as _ar_fs_err:
+    self.arcrunnerFrameSpeed = None
+    try:
+        STATUS.emit('update-machine-log', 'Frame speed init error: {}'.format(_ar_fs_err), 'TIME')
+    except Exception:
+        pass
+# ---- end ArcRunner FRAME SPEED ----

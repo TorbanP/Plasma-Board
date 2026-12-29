@@ -1017,3 +1017,13 @@ try:
 except Exception:
     pass
 # ---- end ArcRunner preview tap-to-go ----
+
+# ---- ArcRunner FRAME SPEED ----
+# Updates the FRAME SPEED readout when the DRO switches between MM and INCH,
+# and keeps the framing feed on the setting.
+try:
+    if getattr(self, 'arcrunnerFrameSpeed', None) is not None:
+        self.arcrunnerFrameSpeed.tick()
+except Exception:
+    pass
+# ---- end ArcRunner FRAME SPEED ----
