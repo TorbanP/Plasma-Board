@@ -20,7 +20,9 @@ PreviewGotoController so the amber tap-to-go pick marker always stays on top):
      - Torch: phosphor green (#00FF66), 28 px arms + 6 px ring + center dot,
        matching glcanon's exact tool coordinate conversion.
      - Laser: red (#FF3B3B), thinner (1.2 px), 20 px arms, no ring, shown
-       only when a laser offset (laserOffsetX/Y) is configured.
+       only when a laser offset (laserOffsetX/Y) is configured. Always drawn,
+       in TORCH MODE and LASER MODE alike, because the physical laser is
+       always on. Laser position = torch position - [LASER_OFFSET].
 
 Pure-Python math/parsing helpers have zero Qt/OpenGL dependencies for easy
 unit testing.
@@ -634,12 +636,20 @@ class PreviewOverlayController(object):
         w = getattr(self.h, "w", None)
         if w is None:
             return False
-        gg = getattr(w, "gcode_graphics", None)
+        # QtPlasmaC's preview widget is named "gcodegraphics" (no underscore).
+        # "gcode_graphics" is accepted only as a fallback for test stubs.
+        gg = None
+        for _name in ("gcodegraphics", "gcode_graphics"):
+            gg = getattr(w, _name, None)
+            if gg is None:
+                try:
+                    gg = w[_name]
+                except Exception:
+                    gg = None
+            if gg is not None:
+                break
         if gg is None:
-            try:
-                gg = w["gcode_graphics"]
-            except Exception:
-                return False
+            return False
         self.gg = gg
         self._hook_user_plot()
 
@@ -867,6 +877,23 @@ class PreviewOverlayController(object):
         scale = 1.0 / (lu * 25.4)
         return (float(pos[0]) * scale, float(pos[1]) * scale, float(pos[2]) * scale)
 
+    def _laser_offset_machine(self, s):
+        """Saved [LASER_OFFSET] X/Y in machine units.
+
+        QtPlasmaC keeps handler laserOffsetX/Y in the current program units, so
+        convert to millimetres first (same rule as the laser offset HAL pins),
+        then to machine units (mm on a metric machine, inches on an imperial one)."""
+        lx = float(getattr(self.h, "laserOffsetX", 0.0) or 0.0)
+        ly = float(getattr(self.h, "laserOffsetY", 0.0) or 0.0)
+        try:
+            if int(getattr(s, "program_units", 2) or 2) == 1:
+                lx *= 25.4
+                ly *= 25.4
+        except Exception:
+            pass
+        lu = float(getattr(s, "linear_units", 1.0) or 1.0)
+        return (lx * lu, ly * lu)
+
     def _gl_per_px(self, GL, gx, gy, gz):
         """GL internal units per screen pixel at (gx, gy, gz).
         Inside user_plot(), OpenGL holds the exact active scene matrices for
@@ -970,10 +997,11 @@ class PreviewOverlayController(object):
             tx_gl, ty_gl, tz_gl = self._torch_position_gl(s)
             gpp = self._gl_per_px(GL, tx_gl, ty_gl, tz_gl)
 
-            lx_off = float(getattr(self.h, "laserOffsetX", 0.0) or 0.0)
-            ly_off = float(getattr(self.h, "laserOffsetY", 0.0) or 0.0)
+            lx_off, ly_off = self._laser_offset_machine(s)
             if lx_off != 0.0 or ly_off != 0.0:
-                d_lx, d_ly = machine_to_gl_xy(lx_off, ly_off, lu)
+                # QtPlasmaC stores [LASER_OFFSET] as the machine move that puts
+                # the laser where the torch is, so the laser is at torch - offset.
+                d_lx, d_ly = machine_to_gl_xy(-lx_off, -ly_off, lu)
                 lx_gl = tx_gl + d_lx
                 ly_gl = ty_gl + d_ly
                 l_arm = 20.0 * gpp
@@ -1023,5 +1051,12 @@ class PreviewOverlayController(object):
             GL.glBegin(GL.GL_POINTS)
             GL.glVertex3f(tx_gl, ty_gl, tz_gl)
             GL.glEnd()
+        except Exception as exc:
+            if not getattr(self, "_draw_error_logged", False):
+                self._draw_error_logged = True
+                try:
+                    self.STATUS.emit("update-machine-log", "Preview Overlay draw error: {}".format(exc), "TIME")
+                except Exception:
+                    pass
         finally:
             GL.glPopAttrib()

@@ -752,8 +752,21 @@ except Exception:
 try:
     _gg = self.w['gcodegraphics']
     if not getattr(self, '_arcrunner_laser_crosshair_hooked', False):
-        def _arcrunner_laser_crosshair(_gg=_gg, _self=self):
+        # Chain to whatever user_plot is already installed (the always-on
+        # preview overlay and the tap-to-go marker). Replacing it outright
+        # would silently drop those drawings.
+        _ar_prev_user_plot = getattr(_gg, 'user_plot', None)
+        def _arcrunner_laser_crosshair(_gg=_gg, _self=self, _prev=_ar_prev_user_plot):
+            if callable(_prev):
+                try:
+                    _prev()
+                except Exception:
+                    pass
             try:
+                # The always-on overlay already draws the red laser crosshair
+                # in both modes; skip the cyan one so they are not doubled.
+                if getattr(_self, 'arcrunnerPreviewOverlay', None) is not None:
+                    return
                 if not bool(hal.get_value('arcrunner.mode.out')):
                     return
                 from OpenGL import GL
