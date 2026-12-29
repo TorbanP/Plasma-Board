@@ -16,6 +16,17 @@
 # and closes the calculator. It is shown non-blocking (show, not exec_), so the
 # screen keeps updating while it is open.
 #
+# Axis positions: LinuxCNC's calculator has one "AXIS X" tool button whose
+# axis is picked from a press-and-hold drop-down menu. That menu is hard to
+# open on a touchscreen, and because the menu has no parent widget it does not
+# get this dialog's stylesheet (it shows up tiny). The button is hidden and
+# replaced, in the same row, by one plain button per axis, "X POS", "Y POS"
+# and "Z POS" (only axes listed in INFO.AVAILABLE_AXES). Each one pastes that
+# axis's current work-coordinate position, the same way the original button
+# did. They only read the position and never move the machine.
+# The display's right-click / long-press edit menu (Undo, Copy, Paste...) is
+# rebuilt with touch-sized entries in the same theme.
+#
 # Loaded from qtplasmac_custom.py at startup; user_periodic.py calls
 # self.arcrunnerCalc.tick() about every 100 ms.
 
@@ -74,6 +85,14 @@ QDialog#arcrunner_calc QPushButton, QDialog#arcrunner_calc QToolButton {{
     margin: 3px;
     padding: 0px;
 }}
+QDialog#arcrunner_calc QToolTip {{
+    color: {fg};
+    background-color: {bg};
+    border: 1px solid {frame};
+    font-family: "IBM Plex Sans", sans-serif;
+    font-size: 13pt;
+    padding: 4px 8px;
+}}
 QDialog#arcrunner_calc QPushButton:pressed, QDialog#arcrunner_calc QToolButton:pressed {{
     background-color: {hl};
     color: {bg};
@@ -107,6 +126,35 @@ QDialog#arcrunner_calc QMenu::item:selected {{ color: {bg}; background-color: {h
 '''.format(fg=FG, hl=HL, bg=BG, bgalt=BG_ALT, frame=FRAME, estop=ESTOP,
            kw=KEY_W, kh=KEY_H)
 
+# The display's edit menu is a popup. Its own stylesheet is set on it so the
+# entries are touch sized whatever the app stylesheet says (the app stylesheet
+# gives menu entries a fixed width of 68 px, which makes "Select All" run into
+# its shortcut text).
+MENU_QSS = '''
+QMenu {{
+    background-color: {bg};
+    border: 2px solid {frame};
+}}
+QMenu::item {{
+    color: {fg};
+    background-color: {bgalt};
+    border: 2px solid {frame};
+    border-radius: 6px;
+    font-family: "IBM Plex Sans", sans-serif;
+    font-size: 18pt;
+    width: 260px;
+    padding: 12px 24px;
+    margin: 4px;
+}}
+QMenu::item:selected {{ color: {bg}; background-color: {hl}; }}
+QMenu::item:disabled {{ color: #2a6b40; border-color: #1d4a2c; }}
+QMenu::separator {{ height: 2px; background: #1d4a2c; margin: 4px 8px; }}
+'''.format(fg=FG, hl=HL, bg=BG, bgalt=BG_ALT, frame=FRAME)
+
+# Axis index in STATUS.get_position(), as in the stock calculator.
+AXIS_INDEX = {'X': 0, 'Y': 1, 'Z': 2, 'A': 3, 'B': 4, 'C': 5, 'U': 6, 'V': 7, 'W': 8}
+POS_AXES = ('X', 'Y', 'Z')
+
 
 def _make_calc_class():
     from qtvcp.widgets.calculator import Calculator
@@ -129,7 +177,7 @@ def _make_calc_class():
                     b.setText('CANCEL')
                     b.setObjectName('arcrunner_calc_cancel')
             self.bBox.setLayoutDirection(Qt.LeftToRight)
-            self.axisButton.setText(self.axisButton.text().upper())
+            self._replace_axis_button()
             for b in self.findChildren(QPushButton) + self.findChildren(QToolButton):
                 b.setFocusPolicy(Qt.NoFocus)
             self.setStyleSheet(CALC_QSS)
@@ -139,6 +187,81 @@ def _make_calc_class():
             self._size_filter = _SizeKeeper(self)
             for b in self.findChildren(QPushButton) + self.findChildren(QToolButton):
                 b.installEventFilter(self._size_filter)
+
+        def _grid(self):
+            # The calculator's key grid is the first item of the dialog layout.
+            return self.layout().itemAt(0).layout()
+
+        def _replace_axis_button(self):
+            """Hide the stock AXIS X tool button (and its press-and-hold menu)
+            and put one plain button per axis, "X POS" / "Y POS" / "Z POS", in
+            the same row."""
+            grid = self._grid()
+            self.axisButton.hide()
+            self.axisButton.setMenu(None)
+            grid.removeWidget(self.axisButton)
+            # Row 1 was: BKSP | AXIS X (2 columns) | CLR | CLR ALL (2 columns).
+            # CLR ALL fits in one column, so the row becomes:
+            # BKSP | X POS | Y POS | Z POS | CLR | CLR ALL
+            grid.removeWidget(self.clearButton)
+            grid.removeWidget(self.clearAllButton)
+            grid.addWidget(self.clearButton, 1, 4, 1, 1)
+            grid.addWidget(self.clearAllButton, 1, 5, 1, 1)
+            try:
+                from qtvcp.widgets import calculator as _calc
+                available = [str(a).upper() for a in _calc.INFO.AVAILABLE_AXES]
+            except Exception:
+                available = list(POS_AXES)
+            self.axisPosButtons = {}
+            col = 1
+            for axis in POS_AXES:
+                if axis not in available:
+                    continue
+                b = QPushButton('%s POS' % axis, self)
+                b.setObjectName('arcrunner_calc_pos_%s' % axis.lower())
+                b.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+                b.setToolTip('Paste the current %s position (work coordinates)' % axis)
+                b.clicked.connect(lambda checked=False, a=axis: self.paste_axis_position(a))
+                grid.addWidget(b, 1, col, 1, 1)
+                self.axisPosButtons[axis] = b
+                col += 1
+            # Same rule as the stock axis button: usable only once homed.
+            self._sync_axis_enabled()
+            try:
+                from qtvcp.widgets import calculator as _calc
+                _calc.STATUS.connect('all-homed', lambda w: self._sync_axis_enabled())
+                _calc.STATUS.connect('not-all-homed', lambda w, data: self._sync_axis_enabled())
+            except Exception:
+                pass
+            # Touch-sized edit menu for the display.
+            self._menu_filter = _DisplayMenuFilter(self)
+            self.display.installEventFilter(self._menu_filter)
+
+        def _sync_axis_enabled(self):
+            try:
+                en = self.axisButton.isEnabled()
+                for b in self.axisPosButtons.values():
+                    b.setEnabled(en)
+            except (RuntimeError, AttributeError):
+                pass
+
+        def paste_axis_position(self, axis):
+            """Paste the current work-coordinate position of one axis, using the
+            same logic as the stock calculator's axisClicked."""
+            from qtvcp.widgets import calculator as _calc
+            digitValue = 0.0
+            try:
+                p, relp, dtg = _calc.STATUS.get_position()
+                digitValue = round(relp[AXIS_INDEX[axis]], 5)
+            except Exception as e:
+                print(e)
+                return
+            if self.display.text() == '0' and digitValue == 0.0:
+                return
+            if self.waitingForOperand:
+                self.display.clear()
+                self.waitingForOperand = False
+            self.display.setText(str(digitValue))
 
         def hide_apply(self):
             for b in self.bBox.buttons():
@@ -151,11 +274,34 @@ def _make_calc_class():
 
         def showEvent(self, event):
             super().showEvent(event)
+            self.axisButton.hide()
+            self._sync_axis_enabled()
             self.adjustSize()
             centre_on_screen(self)
 
 
     return ShopCalculator
+
+
+class _DisplayMenuFilter(QObject):
+    """Shows the display's edit menu (right-click or touch long-press) with
+    touch-sized entries in the calculator theme."""
+
+    def __init__(self, dlg):
+        super().__init__(dlg)
+        self._dlg = dlg
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.ContextMenu:
+            try:
+                menu = obj.createStandardContextMenu()
+                menu.setStyleSheet(MENU_QSS)
+                menu.exec_(event.globalPos())
+                menu.deleteLater()
+                return True
+            except Exception:
+                return False
+        return False
 
 
 class _SizeKeeper(QObject):
@@ -179,6 +325,8 @@ class _SizeKeeper(QObject):
             d = self._dlg
             if d.styleSheet() != CALC_QSS:
                 d.setStyleSheet(CALC_QSS)
+            d.axisButton.hide()
+            d.hide_apply()
         except RuntimeError:
             pass
 
