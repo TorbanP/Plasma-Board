@@ -9,7 +9,7 @@ torban.ca theme, fonts, plasma machine profiles, LightBurn kerf/marking filter, 
 6. Installs: IBM Plex Sans / IBM Plex Mono / Oxanium fonts, torban.ca colors, 4-second ArcRunner boot splash, ArcRunner icon & window title, full-screen startup, sample laser offset X 0.0 / Y -50.0 mm (replace with your calibrated offset), and 64x64 px touch jog buttons.
 7. User buttons fill all 20 [BUTTONS] slots:
    - BUTTONS panel (rows 1-8, slots 1-16): FULL SCREEN / EXIT, PROBE TEST / TORCH PULSE, SINGLE CUT / NORMAL CUT, BOX FRAME / BAND FRAME, CHANGE TIP / SAFE PARK, WATER UP / WATER DOWN, AUTO DRAIN / TORCH MODE (LASER MODE), ARC MANUAL / QT MANUAL.
-   - BUTTONS panel (row 9, slots 19-20): G-CODE REF (gcode_reference.py cheat sheet, usable while running) / SPARE (disabled placeholder).
+   - BUTTONS panel (row 9, slots 19-20): G-CODE REF (gcode_reference.py cheat sheet, usable while running) / CALC (shop_calc.py, opens the built-in calculator; usable while running).
    - DRO top bar (slots 17-18): GOTO HOME / CUT SETUP (kerf_review.py).
 8. Plasma machine profiles (plasma_machine.py, machine_selector.py, plasma_machines/):
    - Open SETTINGS -> UTILITIES -> PLASMA MACHINE while idle to switch between Hypertherm Powermax 45XP and PrimeWeld CUT60 (or any custom *.json + *_material.cfg added to plasma_machines/; see plasma_machines/README.md).

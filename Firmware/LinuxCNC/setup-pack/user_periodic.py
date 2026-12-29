@@ -238,7 +238,7 @@ try:
         'GOTO HOME': 'Rapid the torch to machine zero (X0 Y0) at safe Z height',
         'PARK': 'Move the gantry out of the way to a safe position for loading and unloading material',
         'SAFE PARK': 'Move the gantry out of the way to a safe position for loading and unloading material',
-        'SPARE': 'Reserved for a future button',
+        'CALC': 'Open the calculator: LinuxCNC built-in calculator for shop maths (no machine motion)',
     }
     if self.w.chk_tool_tips.isChecked():
         try:
@@ -385,7 +385,8 @@ except Exception:
 # is empty.
 # Dec 28, 2026: slots 19 and 20 (grid row 10) are the new bottom row:
 #   19 = G-CODE REF, opens gcode_reference.py (the G-code cheat sheet)
-#   20 = SPARE, a placeholder kept for a future button; it is always disabled.
+#   20 = CALC, opens LinuxCNC's built-in calculator as a shop calculator
+#        (shop_calc.py). It replaced the old disabled SPARE placeholder.
 # So the panel now shows 10 rows: EDIT / MDI + 8 rows of slots 1-16 + the new row.
 # The BUTTONS section keeps its size, so the 10 rows share the height that 9 rows
 # used before and each button gets a little shorter (about 57 px instead of about
@@ -427,12 +428,8 @@ try:
         if _sp.verticalPolicy() != _QSP.Expanding:
             _sp.setVerticalPolicy(_QSP.Expanding)
             _tb.setSizePolicy(_sp)
-    # Slot 20 is the SPARE placeholder. QtPlasmaC enables external-command
-    # buttons whenever they have a code, so keep it disabled on every cycle.
-    # A disabled button ignores presses, so it does nothing.
-    _spare = self.w['button_20']
-    if _spare.isEnabled() and _spare.text().strip() in ('', 'SPARE'):
-        _spare.setEnabled(False)
+    # Slot 20 is CALC (shop_calc.py). Its code is an external no-op, so
+    # QtPlasmaC keeps it enabled; the press opens the calculator.
     # The BUTTONS frame is a vertical box: title, button grid, then a vertical
     # spacer (verticalSpacer) that soaks up all spare height. Shrink that spacer
     # to nothing and give the grid the stretch, so the grid gets the full height.
@@ -986,6 +983,8 @@ except Exception as _ar_hl_err:
 try:
     if getattr(self, 'arcrunnerAxisGoto', None) is not None:
         self.arcrunnerAxisGoto.tick()
+    if getattr(self, 'arcrunnerCalc', None) is not None:
+        self.arcrunnerCalc.tick()
 except Exception:
     pass
 # ---- end ArcRunner per-axis GO buttons ----

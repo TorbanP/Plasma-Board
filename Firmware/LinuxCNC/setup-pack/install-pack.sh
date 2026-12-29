@@ -6,7 +6,7 @@
 # Also installs the dynamic-label TORCH MODE / LASER MODE toggle button (slot 14) and the
 # UNITS MM / UNITS INCH button in the DRO top bar: qtplasmac_custom.py, user_periodic.py,
 # arcrunner_postgui.hal. User buttons are 8 rows of 2 (slots 1-16); slots 17-18 are in the DRO
-# top bar; slot 19 is G-CODE REF and slot 20 is the SPARE placeholder (bottom row).
+# top bar; slot 19 is G-CODE REF and slot 20 is CALC, the shop calculator (bottom row).
 set -euo pipefail
 
 PACK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -350,10 +350,12 @@ layout = [
     # Slot 19: G-CODE REF opens the G-code cheat sheet (gcode_reference.py).
     # An external % command is always enabled, so it also works while a job runs.
     ("G-CODE\\REF", "%./gcode_reference.py"),
-    # Slot 20: SPARE, reserved for a future button. QtPlasmaC needs both a name
-    # and a code, so it gets a harmless no-op command; user_periodic.py keeps the
-    # button disabled, so pressing it does nothing.
-    ("SPARE", "%/bin/true"),
+    # Slot 20: CALC, opens LinuxCNC's built-in calculator as a shop calculator
+    # (shop_calc.py, loaded by qtplasmac_custom.py). QtPlasmaC needs both a name
+    # and a code, so it keeps a harmless external no-op command, which also
+    # makes QtPlasmaC keep the button always enabled. shop_calc.py takes over
+    # the press, so the no-op command is not run and nothing moves.
+    ("CALC", "%/bin/true"),
 ]
 
 for slot, (name, code) in enumerate(layout, start=1):
@@ -372,7 +374,7 @@ PY
 # qtplasmac_custom.py creates qtplasmac.laser_touch and qtplasmac.units_toggle at startup.
 # user_periodic.py rewrites the TORCH MODE / LASER MODE label (found by its code) and the
 # DRO top bar UNITS MM / UNITS INCH label every ~100 ms.
-for f in qtplasmac_custom.py user_periodic.py plasma_machine.py machine_selector.py duty_cycle.py tip_change.py job_estimate.py axis_goto.py sheet_align.py kerf_core.py kerf_review.py custom_filter.py arcrunner_postgui.hal; do
+for f in qtplasmac_custom.py user_periodic.py plasma_machine.py machine_selector.py duty_cycle.py tip_change.py job_estimate.py axis_goto.py shop_calc.py sheet_align.py kerf_core.py kerf_review.py custom_filter.py arcrunner_postgui.hal; do
     if [ ! -f "$PACK_DIR/$f" ]; then
         echo "Missing $PACK_DIR/$f"
         exit 1
@@ -441,6 +443,13 @@ if [ -f "$CFG/axis_goto.py" ] && ! cmp -s "$PACK_DIR/axis_goto.py" "$CFG/axis_go
 fi
 cp -f "$PACK_DIR/axis_goto.py" "$CFG/axis_goto.py"
 echo "Axis GO buttons -> $CFG/axis_goto.py"
+
+# shop_calc.py: CALC button (slot 20) opens the built-in calculator (imported by qtplasmac_custom.py).
+if [ -f "$CFG/shop_calc.py" ] && ! cmp -s "$PACK_DIR/shop_calc.py" "$CFG/shop_calc.py"; then
+    backup "$CFG/shop_calc.py"
+fi
+cp -f "$PACK_DIR/shop_calc.py" "$CFG/shop_calc.py"
+echo "CALC calculator button -> $CFG/shop_calc.py"
 
 # sheet_align.py: ArcRunner SHEET ALIGN flow on the DRO laser button (imported by qtplasmac_custom.py).
 if [ -f "$CFG/sheet_align.py" ] && ! cmp -s "$PACK_DIR/sheet_align.py" "$CFG/sheet_align.py"; then
@@ -973,7 +982,7 @@ echo "  - [HALUI] MDI_COMMAND 00-04 call the five gamepad subroutines"
 echo "  - gamepad HAL template -> $CFG/gamepad_postgui.hal"
 echo "  - ClearPath-SD rehoming files -> $CFG/clearpath_rehome.{comp,hal}, arcrunner_homing.ini, clearpath_msp_settings.md (real machine only; not enabled)"
 echo "  - user buttons 1-16 (8 rows of 2) incl. TORCH MODE / LASER MODE (slot 14)"
-echo "  - bottom row: slot 19 G-CODE REF (cheat sheet), slot 20 SPARE (disabled placeholder)"
+echo "  - bottom row: slot 19 G-CODE REF (cheat sheet), slot 20 CALC (shop calculator)"
 echo "  - UNITS MM / UNITS INCH button in the DRO top bar (between WCS and CAMERA)"
 echo "  - dynamic button labels -> $CFG/qtplasmac_custom.py, $CFG/user_periodic.py"
 echo "  - plasma duty-cycle limiter -> $CFG/duty_cycle.py (status bar readout + rolling 10-min history)"

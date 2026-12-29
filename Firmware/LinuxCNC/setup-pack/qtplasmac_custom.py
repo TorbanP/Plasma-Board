@@ -701,7 +701,7 @@ except Exception as _ar_job_err:
         pass
 # ---- end ArcRunner job time estimate ----
 
-# ---- ArcRunner G-CODE REF and SPARE buttons (slots 19 and 20) ----
+# ---- ArcRunner G-CODE REF and CALC buttons (slots 19 and 20) ----
 # QtPlasmaC has already read the .prefs file into self.PREFS when this runs,
 # and sets up the user buttons from that in-memory copy afterwards. So fill in
 # empty slots 19 and 20 through self.PREFS, which also saves them to disk.
@@ -709,15 +709,41 @@ except Exception as _ar_job_err:
 try:
     for _ar_btn_slot, _ar_btn_name, _ar_btn_code in (
             (19, 'G-CODE\\REF', '%./gcode_reference.py'),
-            (20, 'SPARE', '%/bin/true')):
+            (20, 'CALC', '%/bin/true')):
         _ar_btn_n = self.PREFS.getpref('{} Name'.format(_ar_btn_slot), '', str, 'BUTTONS')
         _ar_btn_c = self.PREFS.getpref('{} Code'.format(_ar_btn_slot), '', str, 'BUTTONS')
         if not (_ar_btn_n or '').strip() and not (_ar_btn_c or '').strip():
             self.PREFS.putpref('{} Name'.format(_ar_btn_slot), _ar_btn_name, str, 'BUTTONS')
             self.PREFS.putpref('{} Code'.format(_ar_btn_slot), _ar_btn_code, str, 'BUTTONS')
+        elif (_ar_btn_slot == 20 and (_ar_btn_n or '').strip().upper() == 'SPARE'
+              and (_ar_btn_c or '').strip() in ('', '%/bin/true')):
+            # Slot 20 was the SPARE placeholder; it is now CALC (shop_calc.py).
+            # The no-op external code stays, so the button is always enabled.
+            self.PREFS.putpref('20 Name', 'CALC', str, 'BUTTONS')
+            self.PREFS.putpref('20 Code', '%/bin/true', str, 'BUTTONS')
 except Exception:
     pass
-# ---- end ArcRunner G-CODE REF and SPARE buttons ----
+# ---- end ArcRunner G-CODE REF and CALC buttons ----
+
+# ---- ArcRunner CALC button (shop_calc.py) ----
+# Slot 20 (CALC) opens LinuxCNC's built-in calculator as a standalone shop
+# calculator. CalcController takes over the slot 20 press so the no-op code is
+# not run. user_periodic.py calls self.arcrunnerCalc.tick() every ~100 ms.
+try:
+    import os as _ar_calc_os
+    import sys as _ar_calc_sys
+    _ar_calc_dir = getattr(self.PATHS, 'CONFIGPATH', '') or _ar_calc_os.getcwd()
+    if _ar_calc_dir and _ar_calc_dir not in _ar_calc_sys.path:
+        _ar_calc_sys.path.insert(0, _ar_calc_dir)
+    import shop_calc as _ar_calc_mod
+    self.arcrunnerCalc = _ar_calc_mod.CalcController(self)
+except Exception as _ar_calc_err:
+    self.arcrunnerCalc = None
+    try:
+        STATUS.emit('update-machine-log', 'CALC button init error: {}'.format(_ar_calc_err), 'TIME')
+    except Exception:
+        pass
+# ---- end ArcRunner CALC button ----
 
 # ---- ArcRunner per-axis GO buttons ----
 # Loads AxisGotoController from axis_goto.py. It adds a small GO button on each

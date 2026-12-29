@@ -381,7 +381,7 @@ The unused **`OHMIC PROBE`** checkbox is hidden by `torban.ca` styling, because 
 #### 4.1.5 BUTTONS Panel: EDIT, MDI and the User Buttons
 
 :::side-layout buttons
-![BUTTONS Panel in TORCH MODE: EDIT, MDI, and All 18 Panel User Buttons from FULL SCREEN / EXIT Through G-CODE REF / SPARE](v24-work/crops/panel_buttons_v24.png)
+![BUTTONS Panel in TORCH MODE: EDIT, MDI, and All 18 Panel User Buttons from FULL SCREEN / EXIT Through G-CODE REF / CALC](v24-work/crops/panel_buttons_v24.png)
 
 **`EDIT`** opens the G-code editor for the loaded program. **`MDI`** opens Manual Data Input: an entry box and the MDI history appear over the G-code listing so you can type a command. While MDI is open the button reads **`MDI CLOSE`**.
 
@@ -397,7 +397,7 @@ Below them are **18 user buttons in 9 rows of 2** (slots 1–16 and 19–20), pl
 | Row 6 | **`WATER UP`** (slot 11) — toggles `qtplasmac.ext_out_0`, the water-table fill valve output. | **`WATER DOWN`** (slot 12) — toggles `qtplasmac.ext_out_1`, the drain/vent valve output. |
 | Row 7 | **`AUTO DRAIN`** (slot 13) — toggles `qtplasmac.ext_out_2`, automatic water-table drain at the end of a job (Appendix D). | **`TORCH MODE`** ↔ **`LASER MODE`** (slot 14) — toggles the shared Torch/Laser mode latch in `arcrunner_postgui.hal`. The label follows the latch, and the button lights up in Laser Mode. The gamepad uses the same latch (Appendix A). |
 | Row 8 | **`ARC MANUAL`** (slot 15) — opens this manual (`ArcRunner_Manual.pdf`) in a viewer on top of ArcRunner. | **`QT MANUAL`** (slot 16) — opens the built-in LinuxCNC QtPlasmaC documentation. |
-| Row 9 | **`G-CODE REF`** (slot 19) — `%./gcode_reference.py`: opens the scrollable, searchable LinuxCNC G-code cheat sheet (ArcRunner/QtPlasmaC codes first, then the rest grouped by purpose) in an on-top window. Reference-only (never talks to LinuxCNC), so it can stay open while a job is running; tapping it again brings the existing window to the front. | **`SPARE`** (slot 20) — `%/bin/true`: reserved placeholder for a future button. Kept disabled by `user_periodic.py` so pressing it does nothing. |
+| Row 9 | **`G-CODE REF`** (slot 19) — `%./gcode_reference.py`: opens the scrollable, searchable LinuxCNC G-code cheat sheet (ArcRunner/QtPlasmaC codes first, then the rest grouped by purpose) in an on-top window. Reference-only (never talks to LinuxCNC), so it can stay open while a job is running; tapping it again brings the existing window to the front. | **`CALC`** (slot 20) — `shop_calc.py`: opens LinuxCNC's built-in calculator as a general shop calculator. It has digits, `+` `−` `×` `÷`, `SQRT`, `x²`, `1/x`, memory (`MC` `MR` `MS` `M+`), `-> MM` / `-> INCH` conversion, `25.4/X`, and an `AXIS X` button that reads in the current axis position. It opens centred on the screen, modal and on top; **`CANCEL`** on the right closes it (there is no `APPLY`, because there is nothing to apply the result to). It does not move the machine, so it stays green and works while a job is running. |
 | DRO Bar | **`GOTO HOME`** (slot 17) — rapids to machine home (`X 0`, `Y 0`, `Z 95 mm` on the sim); shown in the DRO top bar next to `HOME ALL` (Section 4.1.7). | **`CUT SETUP`** (slot 18) — `%./cut_setup.py`: reopens the LightBurn Cut Setup review window (`kerf_review.py`) while idle; shown in the DRO top bar beside `GOTO HOME` (Section 3.3). |
 :::
 
@@ -456,7 +456,7 @@ The six jog buttons are 64×64 px touch buttons with an arrow and the axis name.
 | **`HOME`** (per axis) | Homes that axis on demand (`HOME Y` rehomes tandem Y1+Y2 together). **Rehoming an already-homed axis takes two presses:** the first press unhomes it, and the second press homes it. Solo `HOME X` or `HOME Y` is blocked with a warning if Z is unhomed or below `-5.0 mm` (`-0.20 in`). |
 | **Axis letter** (`X`, `Y`, `Z`) | Names the axis. It is dimmed until that axis is homed. |
 | **Readout** | The axis position in the current work coordinate system, in mm or inches. |
-| **`GO`** (per axis, `axis_goto.py`) | Immediately left of each axis's `0` button. Opens a touch **number pad** (`GO TO X (mm)` or `(in)`, matching the DRO units) with `0–9`, `.`, `+/-`, backspace, `CLEAR`, `GO`, and `CANCEL`. Tapping **`GO`** rapids **only that axis** to the entered work coordinate (`G90 G0 <axis><value>`), automatically converting units if the DRO and interpreter differ, checking soft limits in machine coordinates before moving, and restoring the prior task mode and `G91` if active. Enabled only while the machine is on, all axes are homed, and the interpreter is idle. |
+| **`GO`** (per axis, `axis_goto.py`) | Immediately left of each axis's `0` button. Opens a touch **number pad** (`GO TO X (mm)` or `(in)`, matching the DRO units) with `0–9`, `.`, `+/-`, backspace, `CLEAR`, `GO`, and `CANCEL`. The number pad's **`GO`** button is amber (`#FFB000`, black text) because it starts a machine move. Tapping **`GO`** rapids **only that axis** to the entered work coordinate (`G90 G0 <axis><value>`), automatically converting units if the DRO and interpreter differ, checking soft limits in machine coordinates before moving, and restoring the prior task mode and `G91` if active. Enabled only while the machine is on, all axes are homed, and the interpreter is idle. |
 | **`0`** (per axis) | Drop-down: **Zero** (set this axis to zero), **Set** (type a value), **Divide By 2** (halve the displayed value), **Set To Last** (return to the previous value). |
 
 The six buttons `GOTO HOME`, `CUT SETUP`, `WCS`, `UNITS`, `CAMERA`, and `SHEET ALIGN` sit edge to edge across the DRO top bar above the coordinate boxes.
@@ -565,7 +565,7 @@ Use the **`CONVERSATIONAL`** tab to knock out simple shop parts right at the 21.
 
 ### 4.5 `SETTINGS` Tab — Live Color Theming, User Buttons & Laser Offsets
 
-![SETTINGS Tab — GUI SETTINGS Column, All 20 USER BUTTON ENTRIES (Including CUT SETUP, G-CODE REF, SPARE), and UTILITIES Column with PLASMA MACHINE Above SET OFFSETS](v24-work/crops/settings_full_v24.png)
+![SETTINGS Tab — GUI SETTINGS Column, All 20 USER BUTTON ENTRIES (Including CUT SETUP, G-CODE REF, CALC), and UTILITIES Column with PLASMA MACHINE Above SET OFFSETS](v24-work/crops/settings_full_v24.png)
 
 - **Live `GUI COLORS` Customization:** Tap any color swatch under **`GUI COLORS`** (Foreground/Text, Highlight, LEDs, Background, Background Alt, Frames, E-Stop, Disabled, Preview Background) to re-theme the touchscreen live—no code editing required. *(Advanced button/font tweaks can also be made via Qt `.qss` stylesheets.)*
 - **User Buttons & Peripherals:** The **`USER BUTTON ENTRIES`** list shows all 20 slots with their Name and Code (slots 1–16 and 19–20 hold the 9 paired rows in the `BUTTONS` panel, and slots 17–18 are `GOTO HOME` and `CUT SETUP` in the DRO top bar—Section 4.1.5). You can rename or edit buttons here; they are saved to `<machine>.prefs` `[BUTTONS]`.

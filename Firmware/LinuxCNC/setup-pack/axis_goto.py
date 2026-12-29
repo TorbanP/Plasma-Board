@@ -86,8 +86,10 @@ QPushButton {{
     min-width: 112px; min-height: 64px;
 }}
 QPushButton:pressed {{ background-color: {hl}; color: {bg}; }}
-QPushButton#ag_go {{ background-color: {frame}; color: {bg}; font-family: "IBM Plex Sans", sans-serif; }}
-QPushButton#ag_go:pressed {{ background-color: {hl}; }}
+/* The pad's GO starts a machine move, so it is amber with black text. */
+QPushButton#ag_go {{ background-color: #FFB000; color: #0A0F0D; border-color: #FFB000;
+    font-family: "IBM Plex Sans", sans-serif; }}
+QPushButton#ag_go:pressed {{ background-color: #CC8D00; border-color: #CC8D00; color: #0A0F0D; }}
 QPushButton#ag_cancel {{ color: {estop}; border-color: {estop}; font-family: "IBM Plex Sans", sans-serif; font-size: 18pt; }}
 QPushButton#ag_fn {{ font-family: "IBM Plex Sans", sans-serif; font-size: 16pt; }}
 '''.format(fg=FG, hl=HL, bg=BG, bgalt=BG_ALT, frame=FRAME, estop=ESTOP)
