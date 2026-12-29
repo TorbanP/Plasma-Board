@@ -228,7 +228,7 @@ ArcRunner's filter reads LightBurn's `;Layer <NAME>` comments (the editable laye
 ### 3.3 Kerf/Speed Filter & `CUT SETUP` Review (`kerf_core.py`, `kerf_review.py`)
 When you open a LightBurn export in QtPlasmaC, `custom_filter.py` filters it automatically and **`CUT SETUP`** opens **full screen** so you can inspect the cut plan before running. The preview fills the extra space; the control column stays a fixed width on the right, with `CANCEL` and `APPLY` side by side at the bottom of that column (`CANCEL` left, `APPLY` right) so a right-handed operator can rest a hand on the right edge of the screen. Only the colour legend sits under the preview. You can reopen it any time while the machine is idle by tapping **`CUT SETUP`** (slot 18) in the DRO top bar.
 
-![CUT SETUP Review Window — Outside (Orange), Inside (Cyan), No-Kerf Open Paths (Magenta), Dimple Crosshairs (White), MARKAIR (Yellow-Gold), MARKARGON (Violet), Dashed Offset Paths, Direction Arrows, and Lead-In / Marking Controls](marking/screenshots/cut_setup_marking.png)
+![CUT SETUP Review Window — Outside (Orange), Inside (Cyan), No-Kerf Open Paths (Magenta), Dimple Crosshairs (White), MARKAIR (Yellow-Gold), MARKARGON (Violet), Dashed Offset Paths, Direction Arrows, STOCK Sheet Outline (Dim Grey) with Hatched Used Areas, and Lead-In / Marking Controls](marking/screenshots/cut_setup_stock.png)
 
 - **Preview Colors & Geometry:**
   - **Orange solid / pale-orange dashed:** **Outside** perimeter cuts — offset outward by half the kerf width and forced **clockwise (`CW`)** so the plasma swirl keeps the squarest edge on the finished part.
@@ -335,7 +335,7 @@ When no program is loaded, the preview shows the whole table whatever view is se
 
 #### 4.1.3 MACHINE Panel
 
-![MACHINE Panel (ESTOP, POWER, CYCLE START / PAUSE / STOP, FEED / RAPID / JOG Sliders) and ARC and CONTROL Panels](qtplasmac-ui/v22/panel_machine_arc_control_v22.png)
+![MACHINE Panel (ESTOP, POWER, CYCLE START / PAUSE / STOP, FEED / RAPID / JOG Sliders)](cp58/panel_machine_only_v25.png)
 
 | Control | What it does |
 |---|---|
@@ -350,7 +350,7 @@ When no program is loaded, the preview shows the whole table whatever view is se
 
 #### 4.1.4 ARC and OVERRIDE, CONTROL, SENSOR and THC
 
-![SENSOR Panel (FLOAT, OHMIC and BREAK LEDs) and THC Panel (ENABLE, UP / DOWN, ENABLED and ACTIVE)](qtplasmac-ui/v22/panel_sensor_thc_v22.png)
+![ARC Panel (Arc Voltage, OK LED, OVERRIDE − / +) and CONTROL Panel (TORCH ON, VELOCITY ANTI DIVE, VOID ANTI DIVE, MESH MODE, AUTO VOLTS, IGNORE OK), with the SENSOR Panel (FLOAT, OHMIC and BREAK LEDs) and THC Panel (ENABLE, UP / DOWN, ENABLED and ACTIVE)](cp58/panel_arc_control_sensor_thc_v25.png)
 
 | Control | What it does |
 |---|---|
@@ -389,8 +389,9 @@ Below them are **18 user buttons in 9 rows of 2** (slots 1–16 and 19–20), pl
 | Row 7 | **`AUTO DRAIN`** (slot 13) — toggles `qtplasmac.ext_out_2`, automatic water-table drain at the end of a job (Appendix D). | **`TORCH MODE`** ↔ **`LASER MODE`** (slot 14) — toggles the shared Torch/Laser mode latch in `arcrunner_postgui.hal`. The label follows the latch, and the button lights up in Laser Mode. The gamepad uses the same latch (Appendix A). |
 | Row 8 | **`ARC MANUAL`** (slot 15) — opens this manual (`ArcRunner_Manual.pdf`) in a viewer on top of ArcRunner. | **`QT MANUAL`** (slot 16) — opens the built-in LinuxCNC QtPlasmaC documentation. |
 | Row 9 | **`G-CODE REF`** (slot 19) — `%./gcode_reference.py`: opens a searchable G-code cheat sheet in an on-top window. It never talks to LinuxCNC, so it can stay open during a job. | **`CALC`** (slot 20) — `shop_calc.py`: opens LinuxCNC's built-in calculator, with mm/inch conversion and `X POS`, `Y POS` and `Z POS` buttons that read in the current work position once homed. **`EXIT`** sits below **`=`**. It never moves the machine, so it stays green and works during a job. |
-| DRO Bar | **`GOTO HOME`** (slot 17) — rapids to machine home (`X 0`, `Y 0`, `Z 95 mm` on the sim); shown in the DRO top bar next to `HOME ALL` (Section 4.1.7). | **`CUT SETUP`** (slot 18) — `%./cut_setup.py`: reopens the LightBurn Cut Setup review window (`kerf_review.py`) while idle; shown in the DRO top bar beside `GOTO HOME` (Section 3.3). |
 :::
+
+Slots 17 (**`GOTO HOME`**) and 18 (**`CUT SETUP`**) sit in the DRO top bar (Section 4.1.7).
 
 The **`UNITS MM`** / **`UNITS INCH`** button is in the DRO top bar (Section 4.1.7).
 
@@ -441,8 +442,8 @@ The six jog buttons are 64×64 px touch buttons with an arrow and the axis name.
 | Control | What it does |
 |---|---|
 | **`HOME ALL`** | Homes all axes in `HOME_SEQUENCE` order (Z up to its top stop first, then X left, then tandem Y1+Y2 front together). The label always reads `HOME ALL`. If every axis is already homed, the first press unhomes all axes and a second press rehomes them. |
-| **`GOTO HOME`** (slot 17) | Rapids to the joint home positions: machine `X 0`, `Y 0`, `Z 95 mm` (`3.74 in`) on the simulator. It is enabled only when the machine is on, idle and homed. |
-| **`CUT SETUP`** (slot 18) | Reopens the ArcRunner **`CUT SETUP`** review dialog (`kerf_review.py`) for the loaded LightBurn file while idle (Section 3.3). |
+| **`GOTO HOME`** (slot 17) | Rapids to the joint home positions: machine `X 0`, `Y 0`, `Z 95 mm` (`3.74 in`) on the simulator. It sits in the DRO top bar next to `HOME ALL`. It is enabled only when the machine is on, idle and homed. |
+| **`CUT SETUP`** (slot 18) | `%./cut_setup.py`: reopens the ArcRunner **`CUT SETUP`** review dialog (`kerf_review.py`) for the loaded LightBurn file while idle (Section 3.3). |
 | **`WCS G54`** | Shows the active work coordinate system. Tap to choose another (`G54`–`G59.3`). |
 | **`UNITS MM` / `UNITS INCH`** | Switches the DRO and jog units between millimetres (`G21`) and inches (`G20`). The label shows the units in use and lights up in inches. The switch happens while the machine is on and idle (Section 11.2). |
 | **`CAMERA`** | Opens the camera view over the preview, for setting an origin with or without rotation. Shown only when a camera offset is saved. The simulator has one saved (`[CAMERA_OFFSET]` `X 25.0`), so `CAMERA` is visible in the screenshots. |
@@ -523,8 +524,6 @@ Between rated points, `duty_cycle.py` conservatively uses the **next higher rate
   - **Dry runs** (`TORCH ON ENABLE` off) neither consume duty cycle nor trigger cooldown holds.
 - **Single Cut Longer Than the Whole Allowance:** If one continuous cut is longer than the entire rolling allowance (for example, a 6-minute cut at `45 A` where the allowance is `5:00`), ArcRunner waits for **full recovery** (rolling window drained), logs a warning in the machine log, and then runs the cut through without mid-cut interruption.
 - **Switching or Adding Plasma Cutters:** Switching machines in **`SETTINGS → UTILITIES → PLASMA MACHINE`** reloads `duty_cycle.py` automatically with the new cutter's `duty_cycle` ratings from `plasma_machines/<id>.json` (Section 5.7)—no Python edits required.
-
-**Installing the theme, materials & buttons:** Copy `setup-pack` into the **`G-Code`** drop folder, close ArcRunner, then run `bash ~/linuxcnc/nc_files/G-Code/setup-pack/install-pack.sh`. That command runs the installer script with `bash`; the installer does all the copying and backs up what it replaces. It backs up the existing material file, `.prefs`, INI files, `qtplasmac_custom.qss`, and `dro_units.py` (suffix `.bak-<timestamp>`), then installs the IBM Plex Sans / IBM Plex Mono / Oxanium fonts, the 49-entry Powermax 45XP metric material table (if a non-45XP machine profile is active, its live material table is kept intact rather than overwritten), the ArcRunner colors, the button layout above, the sample laser offset `X 0.0` / `Y -50.0 mm`, and hides the unused **`OHMIC PROBE`** checkbox (`#label_67` / `#ohmic_probe_enable` in `qtplasmac_custom.qss`) since this table probes with the mechanical float switch. It also installs the 4-second ArcRunner ASCII boot splash (`arcrunner-splash.png`, listing contributors Torban Peterson, Cameron Eccleston, Jim Eccleston, and Shawn Christie; `[DISPLAY]` `INTRO_GRAPHIC` / `INTRO_TIME = 4`), the ArcRunner window and desktop icon (`arcrunner-icon.png`), the window title `[DISPLAY] TITLE = ArcRunner`, and full-screen startup (`DISPLAY = qtvcp -f ...`), plus the two helper scripts the **`FULL SCREEN`**, **`EXIT`** and **`ARC MANUAL`** buttons run: `window_ctl.py` (**`FULL SCREEN`** / **`EXIT`**) and `open_manual.py` (**`ARC MANUAL`**), along with `ArcRunner_Manual.pdf` itself (`ArcRunner_Manual.pdf` must be inside `setup-pack/` or the folder immediately above it for the installer to copy it). To leave full-screen from the touchscreen, tap **`FULL SCREEN`**; with a keyboard, `Alt+F11` does the same. It also installs the ArcRunner Python, profile, and HAL helpers: `qtplasmac_custom.py` (creates `qtplasmac.units_toggle`, `qtplasmac.laser_touch`, and `qtplasmac.duty_hold` pins and initializes the ArcRunner modules at startup), `user_periodic.py` (updates dynamic button labels, DRO bar layout, laser crosshair, duty-cycle limiter, job estimate, axis `GO` buttons, and tip-change watcher about every 100 ms), `plasma_machine.py` + `machine_selector.py` + `plasma_machines/` (machine profiles and live switcher, preserving existing profiles on reinstall), `custom_filter.py` + `kerf_core.py` + `kerf_review.py` + `cut_setup.py` (LightBurn kerf/speed/marking filter and `CUT SETUP` review), `duty_cycle.py` (rolling 10-minute duty-cycle limiter), `tip_change.py` (per-set consumable tracking, `CYCLE START` setup, phase-transition prompts, and wear warnings), `job_estimate.py` (status-bar job estimate), `axis_goto.py` (per-axis DRO `GO` number pad), `gcode_reference.py` (`G-CODE REF` cheat sheet), `arcrunner_postgui.hal` (loaded by `POSTGUI_HALFILE`, runs the shared Torch/Laser mode latch, starts `dro_units.py --watch`, and wires the duty-cycle pre-pierce gate including `loadrt timedelay names=arcrunner.duty-hold-delay`), and `band_frame.py`. It also copies `arcrunner_frame_test.ngc` into `~/linuxcnc/nc_files`, and copies the real-machine rehoming files (`clearpath_rehome.comp`, `clearpath_rehome.hal`, `arcrunner_homing.ini`, `clearpath_msp_settings.md`) into the config folder without enabling them so simulator configs keep working. **Touchscreen tabs & jog buttons:** `torban_ca.qss` sets a `44px` minimum height on the bottom navigation tabs (`QTabBar::tab` — `MAIN`, `CONVERSATIONAL`, `PARAMETERS`, `SETTINGS`, `STATISTICS`) for easier touchscreen tapping. The six `X± / Y± / Z±` jog buttons are crisp **64×64 px phosphor-green touch buttons** with bold directional arrows and axis labels: `user_periodic.py` draws the arrow + axis label on each button, and `torban_ca.qss` draws the square green buttons with a bright pressed state. The same stylesheet slightly reduces the font of `CONTINUOUS`, `FAST` and `SLOW` at the top of the `JOGGING` panel so those labels fit without being clipped. No QtPlasmaC system files are modified. A handheld controller or wired MPG pendant is a handy alternative for frequent jogging (Appendix A).
 
 
 ### 4.2 How QtPlasmaC Controls Torch Height (IHS Touch-Off & Cut Cycle)
@@ -1496,6 +1495,40 @@ Before ever turning on the Powermax 45XP:
 2. Jog `X+` (right), `Y+` (away/back), `Z+` (up) at slow speed—confirm every direction and that `Y1` and `Y2` move identically without racking.
 3. Trip Crash Switch #1 and #2 by hand—confirm QtPlasmaC reports **Breakaway**.
 4. Press **Torch Pulse** (with 45XP unplugged/OFF)—confirm `K1` relay clicks and its LED illuminates, and confirm `K1` will **not** click while E-Stop is pressed.
+
+
+### 11.7 Installing the ArcRunner Setup Pack
+
+The ArcRunner additions (user buttons, `CUT SETUP`, duty-cycle limiter, tip-change prompts, job estimate, axis `GO` buttons and the other helpers) are installed by one script, `install-pack.sh`. Run it after the base QtPlasmaC configuration exists (Section 11.1).
+
+1. Copy the `setup-pack` folder into the **`G-Code`** drop folder (`~/linuxcnc/nc_files/G-Code`). Also put `ArcRunner_Manual.pdf` in `setup-pack/` or in the folder just above it, so the installer can copy the manual for the **`ARC MANUAL`** button.
+2. Close ArcRunner.
+3. Open a terminal and run:
+
+```
+bash ~/linuxcnc/nc_files/G-Code/setup-pack/install-pack.sh
+```
+
+`bash` runs the installer script. The script finds the QtPlasmaC configuration, backs up every file it is about to change, and copies the ArcRunner files into place, so nothing has to be copied by hand.
+
+4. Start ArcRunner again from the desktop shortcut or CNC menu entry.
+
+**What the installer changes:**
+- Backs up the material file, `<machine>.prefs`, the INI files, `qtplasmac_custom.qss` and `dro_units.py`. Each backup is saved next to the original with the suffix `.bak-<timestamp>`.
+- Installs the 49-entry Powermax 45XP metric material table. If another plasma machine is selected, its material table is kept.
+- Writes the ArcRunner user-button layout (Section 4.1.5) and the sample laser offset `X 0.0` / `Y -50.0 mm` to the prefs file, and hides the unused **`OHMIC PROBE`** checkbox, because this table probes with the float switch.
+- Installs the ArcRunner helper programs and `arcrunner_postgui.hal`, and adds `POSTGUI_HALFILE = arcrunner_postgui.hal` under `[HAL]` in the INI so they load at startup.
+- Sets ArcRunner to start full screen. Tap **`FULL SCREEN`** (or press `Alt+F11`) to leave full screen.
+- Copies `arcrunner_frame_test.ngc` into `~/linuxcnc/nc_files`.
+- Copies the gamepad file `gamepad_postgui.hal` and the ClearPath-SD rehoming files (`clearpath_rehome.comp`, `clearpath_rehome.hal`, `arcrunner_homing.ini`, `clearpath_msp_settings.md`) into the config folder **without enabling them**, so the simulator keeps working. See Appendix A and Section 11.3 to enable them.
+- Does not modify any QtPlasmaC system files.
+
+**To undo:** close ArcRunner and copy the `.bak-<timestamp>` backups back over the changed files (material file, prefs, INI files, `qtplasmac_custom.qss`, `dro_units.py`).
+
+**Check afterward:**
+- ArcRunner starts without errors, and the `BUTTONS` panel shows the ArcRunner layout.
+- The status bar shows the `JOB` estimate and `DUTY` readout.
+- Opening a LightBurn file opens `CUT SETUP`, and **`ARC MANUAL`** opens this manual.
 
 ---
 
