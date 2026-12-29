@@ -554,7 +554,7 @@ Use the **`CONVERSATIONAL`** tab to knock out simple shop parts right at the 21.
 
 ### 4.4 `PARAMETERS` Tab — Materials, Probing (IHS), THC & Safety
 
-![PARAMETERS Tab — Powermax 45XP Material Table (00008: 45A-STD, 6.4 mm / 1/4 in Mild Steel)](qtplasmac-ui/v18/qtplasmac_parameters_v18.png)
+![PARAMETERS Tab — Powermax 45XP Material Table (00000: 45A-STD, 1.5 mm / 16 GA Mild Steel)](qtplasmac-ui/v18/qtplasmac_parameters_v18.png)
 
 - **Cut Parameters & Material Library:** Create, edit, and save every Powermax 45XP material entry (Section 5) — Pierce Height, Pierce Delay, Puddle Jump, Cut Height, Cut Speed, Cut Volts, Kerf Width, and Cut Amps display.
 - **Probing (IHS):** Set **Float Switch Travel**, **Probe Speed**, **Probe Height**, and **Safe Height**.
