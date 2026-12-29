@@ -223,7 +223,7 @@ try:
         ('band_frame.py', 'Trace a rubber-band outline (the tightest outline) around the cut paths of the loaded program with the torch off'),
         ('cut_setup.py', 'Open the ArcRunner Cut Setup window to review kerf offsets, cut directions, and lead-ins for the loaded LightBurn file'),
         ('framing', 'Dry-run the outer bounding box (rectangle) of the loaded part with the torch off'),
-        ('change-consumables', 'While paused, move the torch to the front edge to change consumables; press again to return'),
+        ('change-consumables', 'Move the torch to the change-tip position (safe Z then XY when idle; press again to return when paused)'),
         ('toggle-halpin qtplasmac.ext_out_0', 'Open the sub-tank air valve (OUT4) to raise the water table level'),
         ('toggle-halpin qtplasmac.ext_out_1', 'Open the drain/vent valve (OUT5) to lower the water table level'),
         ('toggle-halpin qtplasmac.ext_out_2', 'Toggle automatic water-table drain after the job completes'),

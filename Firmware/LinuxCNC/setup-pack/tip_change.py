@@ -268,6 +268,111 @@ def parse_cut_amps(material_name='', widget_amps=None):
     return 45
 
 
+
+_RE_M190 = re.compile(r'(?<![A-Z0-9])M0*190\b[^\n]*?\bP\s*(-?\d+)', re.IGNORECASE)
+
+
+def _positive_amps(value):
+    """Integer amps if value is a number > 0, else None (unknown / 0)."""
+    try:
+        if value is None:
+            return None
+        v = float(value)
+    except Exception:
+        return None
+    if v != v or v <= 0:  # NaN or zero/negative
+        return None
+    return int(round(v))
+
+
+def first_cut_material_number(gcode_path):
+    """Material number in effect at the program's first real cut, or None.
+
+    Walks the file tracking M190 Pn material changes. Temporary marking
+    materials (>= 1000000) are ignored, and M190 P-1 means material 0.
+    Stops at the first cutting M3 $0 / M3 outside a marking section, so if the
+    job switches materials later in the program, the FIRST cut material wins.
+    Returns None when no M190 changed the material before the first cut (the
+    operator's selected material is then in effect) or the file is unreadable.
+    """
+    if not gcode_path or not os.path.isfile(gcode_path):
+        return None
+    current = None
+    in_mark = False
+    try:
+        with open(gcode_path, 'r', encoding='utf-8', errors='replace') as fh:
+            for raw in fh:
+                s = raw.strip()
+                if not s:
+                    continue
+                if s.startswith(';'):
+                    mp = _RE_PHASE_MARKER.match(s)
+                    if mp:
+                        in_mark = mp.group(1).lower() == 'mark'
+                    continue
+                code = _strip_gcode_code(s)
+                if not code:
+                    continue
+                m = _RE_M190.search(code)
+                if m:
+                    try:
+                        n = int(m.group(1))
+                    except Exception:
+                        continue
+                    if n == -1:
+                        n = 0
+                    if 0 <= n < 1000000:
+                        current = n
+                    continue
+                if _RE_M3_SPOT.search(code):
+                    in_mark = False
+                elif _RE_M3_CUT.search(code):
+                    if not in_mark:
+                        return current
+                elif _RE_M65_P2.search(code) or _RE_M0.search(code):
+                    in_mark = False
+    except Exception:
+        return None
+    return current
+
+
+def material_file_cut_amps(material_path, mat_num):
+    """CUT_AMPS of MATERIAL_NUMBER_<mat_num> in a QtPlasmaC material file, or None."""
+    if mat_num is None or not material_path or not os.path.isfile(material_path):
+        return None
+    want = '[MATERIAL_NUMBER_{}]'.format(int(mat_num))
+    inside = False
+    try:
+        with open(material_path, 'r', encoding='utf-8', errors='replace') as fh:
+            for raw in fh:
+                s = raw.strip()
+                if s.startswith('['):
+                    if inside:
+                        break
+                    inside = s.upper() == want
+                    continue
+                if inside and '=' in s:
+                    k, v = s.split('=', 1)
+                    if k.strip().upper() == 'CUT_AMPS':
+                        return _positive_amps(v.strip())
+    except Exception:
+        return None
+    return None
+
+
+def plasma_amps_reminder_text(amps, machine_name=''):
+    """Prominent CYCLE START reminder line for the plasma cutter amperage."""
+    a = _positive_amps(amps)
+    if a is None:
+        return 'CHECK AMPERAGE FOR THIS MATERIAL'
+    name = (machine_name or '').strip()
+    if name.upper().startswith('HYPERTHERM '):
+        name = name[len('HYPERTHERM '):].strip()
+    if name:
+        return 'SET {} TO {} A'.format(name.upper(), a)
+    return 'SET PLASMA TO {} A'.format(a)
+
+
 def consumable_set_info(set_id):
     sets = _pm.consumable_sets(_active_profile()) if _pm is not None else CONSUMABLE_SETS
     return sets.get(set_id) or CONSUMABLE_SETS.get(set_id)
@@ -629,6 +734,16 @@ QDialog#arcrunner_tip_dialog QLabel#arcrunner_tip_title {
     font-size: 17pt;
     font-weight: 600;
 }
+QDialog#arcrunner_tip_dialog QLabel#arcrunner_tip_amps {
+    color: #00FF66;
+    background-color: #0A0F0D;
+    border: 2px solid #00FF66;
+    border-radius: 6px;
+    font-family: "Oxanium";
+    font-size: 26pt;
+    font-weight: 700;
+    padding: 8px 18px;
+}
 QDialog#arcrunner_tip_dialog QLabel#arcrunner_tip_section {
     color: #9effbc;
     font-family: "Oxanium";
@@ -749,6 +864,120 @@ QDialog#arcrunner_tip_dialog QPushButton#arcrunner_tip_motion:pressed {
 '''
 
 
+_CC_BUTTON_AMBER_QSS = (
+    'QPushButton { color: #0A0F0D; background-color: #FFB000; border: 1px solid #FFB000; font-weight: 700; } '
+    'QPushButton:hover { color: #0A0F0D; background-color: #FFC233; border: 1px solid #FFC233; } '
+    'QPushButton:pressed { color: #0A0F0D; background-color: #CC8D00; border: 1px solid #CC8D00; } '
+    'QPushButton:disabled { color: #6B5426; background-color: #1A1408; border: 1px solid #4A3815; }'
+)
+
+
+def parse_cc_params(cc_parm):
+    """Parse QtPlasmaC change-consumables parameter string (e.g. 'x100y100f3000').
+
+    Returns (x_pos, y_pos, feed) where each entry is float or None.
+    """
+    s = str(cc_parm or '').strip().lower()
+    if not s:
+        return None, None, None
+    out = {'x': None, 'y': None, 'f': None}
+    for key in ('x', 'y', 'f'):
+        m = re.search(key + r'\s*([-+]?\d+(?:\.\d+)?)', s)
+        if m:
+            try:
+                out[key] = float(m.group(1))
+            except Exception:
+                out[key] = None
+    return out['x'], out['y'], out['f']
+
+
+def compute_idle_cc_move(
+    cc_parm,
+    cur_pos_xy,
+    limits_xyz,
+    units='mm',
+    program_units=2,
+    units_per_mm=1.0,
+    max_offset=0.0,
+):
+    """Compute safe-Z lift + XY rapid MDI commands for idle CHANGE TIP.
+
+    Parameters
+    ----------
+    cc_parm : str
+        QtPlasmaC ccParm string (e.g. 'x100y100f3000'), in machine units.
+    cur_pos_xy : tuple[float, float]
+        Current machine (X, Y) position in machine units (fallback if X or Y omitted).
+    limits_xyz : tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
+        Machine soft limits ((x_min, x_max), (y_min, y_max), (z_min, z_max)) in machine units.
+    units : str
+        Machine native units ('mm' or 'in').
+    program_units : int
+        Active interpreter units (1 = G20 inch, 2 = G21 mm).
+    units_per_mm : float
+        Machine units per mm (1.0 for mm machines, 1/25.4 for inch machines).
+    max_offset : float
+        HAL plasmac.max-offset value (in mm, matching QtPlasmaC frame_job).
+    """
+    (x_min, x_max), (y_min, y_max), (z_min, z_max) = limits_xyz
+    x_pos, y_pos, _feed = parse_cc_params(cc_parm)
+    target_x = float(cur_pos_xy[0]) if x_pos is None else float(x_pos)
+    target_y = float(cur_pos_xy[1]) if y_pos is None else float(y_pos)
+
+    eps = 1e-4
+    if target_x < float(x_min) - eps or target_x > float(x_max) + eps:
+        return {
+            'ok': False,
+            'error': 'CHANGE TIP X{:.2f} exceeds machine soft limits [{:.2f}, {:.2f}]'.format(
+                target_x, float(x_min), float(x_max)),
+        }
+    if target_y < float(y_min) - eps or target_y > float(y_max) + eps:
+        return {
+            'ok': False,
+            'error': 'CHANGE TIP Y{:.2f} exceeds machine soft limits [{:.2f}, {:.2f}]'.format(
+                target_y, float(y_min), float(y_max)),
+        }
+
+    upm = float(units_per_mm or 1.0)
+    mo = max(0.0, float(max_offset or 0.0))
+    safe_z = float(z_max) - (mo * upm)
+    safe_z = max(float(z_min), min(float(z_max), safe_z))
+
+    mach_is_inch = str(units or 'mm').strip().lower().startswith('in')
+    prog_is_inch = (int(program_units or 2) == 1)
+    if not mach_is_inch and prog_is_inch:
+        scale = 1.0 / 25.4
+    elif mach_is_inch and not prog_is_inch:
+        scale = 25.4
+    else:
+        scale = 1.0
+
+    unit_code = 'G20' if prog_is_inch else 'G21'
+    disp_unit = 'in' if prog_is_inch else 'mm'
+    prec = 4 if prog_is_inch else 3
+
+    disp_z = safe_z * scale
+    disp_x = target_x * scale
+    disp_y = target_y * scale
+
+    z_cmd = '{} G90 G53 G0 Z{:.{p}f}'.format(unit_code, disp_z, p=prec)
+    xy_cmd = '{} G90 G53 G0 X{:.{p}f} Y{:.{p}f}'.format(unit_code, disp_x, disp_y, p=prec)
+
+    return {
+        'ok': True,
+        'z_cmd': z_cmd,
+        'xy_cmd': xy_cmd,
+        'target_x': target_x,
+        'target_y': target_y,
+        'safe_z': safe_z,
+        'disp_x': disp_x,
+        'disp_y': disp_y,
+        'disp_z': disp_z,
+        'disp_unit': disp_unit,
+    }
+
+
+
 def _hms(seconds):
     try:
         seconds = max(0.0, float(seconds))
@@ -864,6 +1093,9 @@ class TipChangeController:
         self._current_transition = None
         self._job_seen_running = False
         self._job_start_wait = 0
+        self._orig_change_consumables = None
+        self._idle_cc_moving = False
+        self._idle_cc_target_text = ''
         self._baseline = self._load_baseline()
 
         # Per-set consumable wear tracking
@@ -881,6 +1113,14 @@ class TipChangeController:
     def _log(self, msg):
         try:
             self.status.emit('update-machine-log', 'ArcRunner Tip: {}'.format(msg), 'TIME')
+        except Exception:
+            pass
+
+    def _status_msg(self, msg, timeout_ms=6000):
+        try:
+            sb = getattr(self.h.w, 'statusbar', None)
+            if sb is not None and hasattr(sb, 'showMessage'):
+                sb.showMessage(str(msg), int(timeout_ms))
         except Exception:
             pass
 
@@ -903,9 +1143,21 @@ class TipChangeController:
 
     def _paused(self):
         try:
-            return bool(self.status.is_interp_paused())
+            if self.status.is_interp_paused():
+                return True
         except Exception:
-            return False
+            pass
+        try:
+            st = self.status.stat
+            st.poll()
+            idle_val = getattr(self.linuxcnc, 'INTERP_IDLE', 1)
+            if getattr(st, 'interp_state', None) == idle_val:
+                return False
+            if bool(getattr(st, 'paused', False)) or bool(getattr(st, 'task_paused', False)):
+                return True
+        except Exception:
+            pass
+        return False
 
     def _idle(self):
         try:
@@ -965,6 +1217,62 @@ class TipChangeController:
         except Exception:
             return self._last_real_cut_amps
 
+    def _material_file_path(self):
+        """QtPlasmaC material file (handler.materialFile), with config-dir fallbacks."""
+        cands = []
+        mf = getattr(self.h, 'materialFile', None)
+        if mf:
+            cands.append(str(mf))
+        try:
+            cdir = str(self.h.PATHS.CONFIGPATH)
+        except Exception:
+            cdir = os.path.dirname(os.path.abspath(__file__))
+        try:
+            mn = str(getattr(self.h, 'machineName', '') or '')
+        except Exception:
+            mn = ''
+        if mn:
+            cands.append(os.path.join(cdir, mn + '_material.cfg'))
+        cands.append(os.path.join(cdir, 'qtplasmac_material.cfg'))
+        for c in cands:
+            if c and os.path.isfile(c):
+                return c
+        return None
+
+    def _reminder_cut_amps(self):
+        """Cut Amps to remind the operator about at CYCLE START, or None if unknown.
+
+        Uses the Cut Amps of the material the job's first cut will use:
+          - if the program selects a different cutting material with M190
+            before its first cut, that material's CUT_AMPS from the material
+            file (if a later M190 switches materials mid-program, the first
+            cut material's amps are shown);
+          - otherwise the Cut Amps of the loaded/active material (the CUT_AMPS
+            widget; the last real cutting material if a temporary marking
+            material >= 1000000 is active).
+        Never falls back to a guessed default amperage.
+        """
+        selected_num = self._current_material_num()
+        if selected_num >= 1000000 and self._last_real_material_num is not None:
+            selected_num = self._last_real_material_num
+        try:
+            prog_num = first_cut_material_number(self._loaded_program_path())
+        except Exception:
+            prog_num = None
+        if prog_num is not None and prog_num != selected_num:
+            amps = material_file_cut_amps(self._material_file_path(), prog_num)
+            if amps is not None:
+                return amps
+            # Program material differs but its Cut Amps can't be read: don't
+            # show the selected material's (possibly wrong) amperage.
+            return None
+        try:
+            if self._current_material_num() >= 1000000:
+                return _positive_amps(self._last_real_cut_amps)
+            return _positive_amps(self.h.w.cut_amps.value())
+        except Exception:
+            return _positive_amps(self._last_real_cut_amps)
+
     def _loaded_program_path(self):
         try:
             st = self.status.stat
@@ -999,6 +1307,216 @@ class TipChangeController:
             return bool(self._paused() and self._pin('plasmac.stop-type-out', 0))
         except Exception:
             return False
+
+    def _is_machine_on(self):
+        try:
+            if hasattr(self.status, 'machine_is_on'):
+                return bool(self.status.machine_is_on())
+        except Exception:
+            pass
+        try:
+            st = self.status.stat
+            st.poll()
+            state_on = getattr(self.linuxcnc, 'STATE_ON', 4)
+            return getattr(st, 'task_state', None) == state_on
+        except Exception:
+            return False
+
+    def _is_all_homed(self):
+        try:
+            if hasattr(self.status, 'is_all_homed'):
+                return bool(self.status.is_all_homed())
+        except Exception:
+            pass
+        try:
+            st = self.status.stat
+            st.poll()
+            joints = int(getattr(st, 'joints', 0) or 0)
+            homed = getattr(st, 'homed', None)
+            if joints > 0 and homed is not None:
+                return all(bool(homed[i]) for i in range(joints))
+        except Exception:
+            pass
+        return False
+
+    def _is_in_motion(self):
+        if bool(getattr(self.h, 'framing', False)) or bool(getattr(self.h, 'probeTest', False)):
+            return True
+        try:
+            st = self.status.stat
+            st.poll()
+            if hasattr(st, 'inpos') and not bool(st.inpos):
+                return True
+            if abs(float(getattr(st, 'current_vel', 0.0) or 0.0)) > 1e-3:
+                return True
+            if int(getattr(st, 'motion_type', 0) or 0) != 0:
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _can_idle_change_tip(self):
+        if not self._idle() or self._dialog_open or self._changing():
+            return False
+        return self._is_machine_on() and self._is_all_homed() and not self._is_in_motion()
+
+    def _machine_limits_xyz(self):
+        h = self.h
+        try:
+            if all(hasattr(h, a) for a in ('xMin', 'xMax', 'yMin', 'yMax', 'zMin', 'zMax')):
+                return (
+                    (float(h.xMin), float(h.xMax)),
+                    (float(h.yMin), float(h.yMax)),
+                    (float(h.zMin), float(h.zMax)),
+                )
+        except Exception:
+            pass
+        try:
+            st = self.status.stat
+            st.poll()
+            ax = getattr(st, 'axis', None)
+            if ax and len(ax) >= 3:
+                return (
+                    (float(ax[0]['min_position_limit']), float(ax[0]['max_position_limit'])),
+                    (float(ax[1]['min_position_limit']), float(ax[1]['max_position_limit'])),
+                    (float(ax[2]['min_position_limit']), float(ax[2]['max_position_limit'])),
+                )
+        except Exception:
+            pass
+        return ((0.0, 1220.0), (0.0, 1220.0), (0.0, 100.0))
+
+    def _current_machine_xy(self):
+        try:
+            if hasattr(self.status, 'get_position'):
+                pos = self.status.get_position()[0]
+                return (float(pos[0]), float(pos[1]))
+        except Exception:
+            pass
+        try:
+            st = self.status.stat
+            st.poll()
+            p = getattr(st, 'actual_position', None) or getattr(st, 'position', None)
+            if p and len(p) >= 2:
+                return (float(p[0]), float(p[1]))
+        except Exception:
+            pass
+        return (0.0, 0.0)
+
+    def _get_cc_button(self):
+        cc_name = getattr(self.h, 'ccButton', '')
+        if not cc_name or not isinstance(cc_name, str):
+            return None
+        w = getattr(self.h, 'w', None)
+        if w is None:
+            return None
+        try:
+            return w[cc_name]
+        except Exception:
+            return getattr(w, cc_name, None)
+
+    def _idle_change_tip(self):
+        if not self._can_idle_change_tip():
+            msg = 'CHANGE TIP requires machine ON, homed, and stationary'
+            self._status_msg(msg)
+            self._log(msg)
+            return False
+
+        try:
+            st = self.status.stat
+            st.poll()
+            prog_units = int(getattr(st, 'program_units', 2) or 2)
+        except Exception:
+            prog_units = 2
+
+        move = compute_idle_cc_move(
+            cc_parm=getattr(self.h, 'ccParm', ''),
+            cur_pos_xy=self._current_machine_xy(),
+            limits_xyz=self._machine_limits_xyz(),
+            units=str(getattr(self.h, 'units', 'mm') or 'mm'),
+            program_units=prog_units,
+            units_per_mm=float(getattr(self.h, 'unitsPerMm', 1.0) or 1.0),
+            max_offset=float(self._pin('plasmac.max-offset', 0.0) or 0.0),
+        )
+        if not move.get('ok'):
+            err = move.get('error', 'CHANGE TIP target out of soft limits')
+            self._status_msg(err, 8000)
+            self._log(err)
+            return False
+
+        du = move['disp_unit']
+        fmt = '{:.3f}' if du == 'in' else '{:.1f}'
+        target_txt = 'X{} Y{} {} (safe Z {} {})'.format(
+            fmt.format(move['disp_x']),
+            fmt.format(move['disp_y']),
+            du,
+            fmt.format(move['disp_z']),
+            du,
+        )
+        self._idle_cc_moving = True
+        self._idle_cc_target_text = target_txt
+        btn = self._get_cc_button()
+        if btn is not None:
+            try:
+                btn.setEnabled(False)
+            except Exception:
+                pass
+
+        msg = 'CHANGE TIP: moving to {} — no automatic return'.format(target_txt)
+        self._status_msg(msg, 8000)
+        self._log(msg)
+        try:
+            self.action.CALL_MDI(move['z_cmd'])
+            self.action.CALL_MDI(move['xy_cmd'])
+        except Exception as e:
+            self._idle_cc_moving = False
+            err = 'CHANGE TIP move error: {}'.format(e)
+            self._status_msg(err, 8000)
+            self._log(err)
+            return False
+        return True
+
+    def _change_consumables_wrapper(self, state):
+        if not state:
+            return None
+        if self._paused() or self._changing():
+            if self._orig_change_consumables is not None:
+                return self._orig_change_consumables(state)
+            return None
+        if self._idle():
+            return self._idle_change_tip()
+        msg = 'CHANGE TIP unavailable while running — pause or wait for idle'
+        self._status_msg(msg, 5000)
+        return None
+
+    def _update_cc_button(self):
+        btn = self._get_cc_button()
+        if btn is None:
+            return
+        if self._idle_cc_moving and self._idle() and not self._is_in_motion():
+            self._idle_cc_moving = False
+            if self._idle_cc_target_text:
+                self._status_msg('At CHANGE TIP position {} — swap tip when ready'.format(
+                    self._idle_cc_target_text), 6000)
+                self._idle_cc_target_text = ''
+        try:
+            if btn.styleSheet() != _CC_BUTTON_AMBER_QSS:
+                btn.setStyleSheet(_CC_BUTTON_AMBER_QSS)
+        except Exception:
+            pass
+        if self._changing():
+            # Keep stock paused consumable-change enable/disable state while parked/returning.
+            return
+        try:
+            if self._paused():
+                want_enabled = self._can_change_consumables() and not self._is_in_motion()
+            elif self._idle():
+                want_enabled = self._can_idle_change_tip() and not self._idle_cc_moving
+            else:
+                want_enabled = False
+            if btn.isEnabled() != want_enabled:
+                btn.setEnabled(want_enabled)
+        except Exception:
+            pass
 
     # ------------------------------------------------- installed consumable set
     def _installed_set_pref_key(self):
@@ -1521,6 +2039,51 @@ class TipChangeController:
         lay.addWidget(t)
         return dlg, lay
 
+    def _center_and_raise(self, dlg):
+        from PyQt5.QtWidgets import QApplication
+        try:
+            dlg.adjustSize()
+        except Exception:
+            pass
+        geo = None
+        parent = getattr(self.h, 'w', None)
+        if parent is not None and hasattr(parent, 'geometry'):
+            try:
+                pg = parent.geometry()
+                if pg.width() >= 320 and pg.height() >= 240:
+                    geo = pg
+            except Exception:
+                geo = None
+        if geo is None:
+            try:
+                app = QApplication.instance()
+                scr = app.primaryScreen() if app is not None else None
+                if scr is not None:
+                    geo = scr.availableGeometry()
+            except Exception:
+                geo = None
+        if geo is not None:
+            try:
+                x = geo.x() + max(0, (geo.width() - dlg.width()) // 2)
+                y = geo.y() + max(0, (geo.height() - dlg.height()) // 2)
+                dlg.move(x, y)
+            except Exception:
+                pass
+        try:
+            dlg.raise_()
+            dlg.activateWindow()
+        except Exception:
+            pass
+
+    def _exec_dialog(self, dlg):
+        from PyQt5.QtCore import QTimer
+        self._center_and_raise(dlg)
+        try:
+            QTimer.singleShot(0, lambda: self._center_and_raise(dlg))
+        except Exception:
+            pass
+        return dlg.exec_()
+
     def _add_mismatch_or_match_banner(self, lay, dlg, required_set_id, installed_id):
         from PyQt5.QtCore import Qt
         from PyQt5.QtWidgets import QLabel
@@ -1657,6 +2220,16 @@ class TipChangeController:
         installed = self.installed_set()
 
         dlg, lay = self._new_dialog('CYCLE START')
+
+        # Prominent plasma amperage reminder (Cut Amps of the first cut material).
+        try:
+            amps_text = plasma_amps_reminder_text(self._reminder_cut_amps(), _machine_name())
+        except Exception:
+            amps_text = plasma_amps_reminder_text(None)
+        amps_lbl = QLabel(amps_text, dlg)
+        amps_lbl.setObjectName('arcrunner_tip_amps')
+        amps_lbl.setAlignment(Qt.AlignCenter)
+        lay.addWidget(amps_lbl)
 
         sec = QLabel('JOB SETUP ({})'.format(_machine_name().upper()), dlg)
         sec.setObjectName('arcrunner_tip_section')
@@ -1866,6 +2439,19 @@ class TipChangeController:
         to_title = _transition_title(tr)
         dlg, lay = self._new_dialog(to_title)
 
+        # Prominent plasma amperage reminder for the upcoming phase.
+        try:
+            amps_val = to_phase.get('amps')
+            if to_phase.get('kind') == 'cut' and not _positive_amps(amps_val):
+                amps_val = self._reminder_cut_amps()
+            amps_text = plasma_amps_reminder_text(amps_val, _machine_name())
+        except Exception:
+            amps_text = plasma_amps_reminder_text(None, '')
+        amps_lbl = QLabel(amps_text, dlg)
+        amps_lbl.setObjectName('arcrunner_tip_amps')
+        amps_lbl.setAlignment(Qt.AlignCenter)
+        lay.addWidget(amps_lbl)
+
         from_short = from_phase.get('short_label') or from_phase['label'].split(' (', 1)[0]
         to_short = to_phase.get('short_label') or to_phase['label']
         intro = QLabel(
@@ -1967,7 +2553,7 @@ class TipChangeController:
 
         self._dialog_open = True
         try:
-            dlg.exec_()
+            self._exec_dialog(dlg)
         finally:
             if timer is not None:
                 timer.stop()
@@ -2151,6 +2737,9 @@ class TipChangeController:
                 self._log('cycle_start signal hook warning: {}'.format(e))
         self._orig_save = h.statistics_save
         h.statistics_save = self._save_wrapper
+        if hasattr(h, 'change_consumables') and getattr(h, 'change_consumables', None) != self._change_consumables_wrapper:
+            self._orig_change_consumables = h.change_consumables
+            h.change_consumables = self._change_consumables_wrapper
         self._install_resume_filter()
         self._hooks_done = True
 
@@ -2211,28 +2800,52 @@ class TipChangeController:
 
     def _check_transition_pause(self):
         """Detect when the program pauses at an M0 phase transition."""
-        info = self._active_program_info
-        if not info or not info.get('transitions'):
-            return
         if not self._paused() or self._dialog_open or self._changing() or self._cc_active or self._cc_prompt_pending:
+            return
+        info = self._active_program_info
+        loaded_path = self._loaded_program_path()
+        if info is None or (loaded_path and info.get('path') != loaded_path):
+            if loaded_path:
+                try:
+                    info = self._current_program_info()
+                    self._active_program_info = info
+                except Exception:
+                    return
+        if not info or not info.get('transitions'):
             return
         try:
             st = self.status.stat
             st.poll()
             cur = int(getattr(st, 'current_line', 0) or 0)
             mot = int(getattr(st, 'motion_line', 0) or 0)
+            rd = int(getattr(st, 'read_line', 0) or 0)
         except Exception:
             return
         for tr in info['transitions']:
             p_line = tr['pause_line']
             if p_line in self._handled_transitions:
                 continue
-            in_window = (
-                (cur > 0 and tr['prev_last_line'] <= cur <= tr['next_first_line'])
-                or (cur == p_line)
-                or (mot > 0 and tr['prev_last_line'] - 6 <= mot < tr['next_first_line'] and cur >= p_line - 1)
+            prev_last = tr['prev_last_line']
+            next_first = tr['next_first_line']
+            # At an M0/M00 pause in LinuxCNC 2.9:
+            # - st.read_line is the M0 line (p_line),
+            # - st.motion_line stays on the last motion line before M05/M0 (often prev_last - 1),
+            # - st.current_line may be 0, motion_line, or p_line.
+            # Requiring motion_line near prev_last (or 0) prevents false popups when
+            # the operator manually pauses mid-phase while the interpreter has read ahead to M0.
+            cur_match = (cur == p_line) or (cur > 0 and prev_last <= cur <= next_first)
+            rd_match = (
+                rd > 0
+                and prev_last <= rd <= next_first
+                and (mot == 0 or (prev_last - 6 <= mot <= next_first))
             )
-            if in_window:
+            mot_match = (
+                mot > 0
+                and prev_last - 2 <= mot <= next_first
+                and (cur == 0 or cur == mot or cur >= p_line - 1)
+                and (rd == 0 or rd >= prev_last)
+            )
+            if cur_match or rd_match or mot_match:
                 self._handled_transitions.add(p_line)
                 self._show_transition_dialog(tr)
                 return
@@ -2311,6 +2924,11 @@ class TipChangeController:
 
         try:
             self._update_wear()
+        except Exception:
+            pass
+
+        try:
+            self._update_cc_button()
         except Exception:
             pass
 
