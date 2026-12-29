@@ -6,7 +6,7 @@ fast BOX FRAME and BAND FRAME trace the outline.
 
   - / value / +   touch buttons, 44 px tall, steps of 500 mm/min
   - Range: 500 mm/min up to the machine maximum (TRAJ MAX_LINEAR_VELOCITY x 60,
-    21000 mm/min on this table). Default 10000 mm/min.
+    21000 mm/min on this table). Default 7500 mm/min.
   - Saved in <machine>.prefs as [ARCRUNNER] FRAME_SPEED (always in mm/min).
   - Shown in in/min while the DRO is in inches (G20).
 
@@ -29,7 +29,7 @@ from typing import Any, Optional
 
 PREFS_SECTION = "ARCRUNNER"
 PREFS_KEY = "FRAME_SPEED"
-DEFAULT_MM_MIN = 10000.0
+DEFAULT_MM_MIN = 7500.0
 MIN_MM_MIN = 500.0
 STEP_MM_MIN = 500.0
 FALLBACK_MAX_MM_MIN = 21000.0

@@ -325,7 +325,7 @@ layout = [
     keep("NORMAL\\CUT", "normal-cut"),
     # Row 4: BOX FRAME was FRAME (FRAMING before that). BAND FRAME runs
     # %./band_frame.py, a no-op; qtplasmac_custom.py does the work on press.
-    keep_renamed(["FRAME", "FRAMING"], "BOX\\FRAME", "framing f10000"),
+    keep_renamed(["FRAME", "FRAMING"], "BOX\\FRAME", "framing f7500"),
     ("BAND\\FRAME", "%./band_frame.py"),
     # Row 5: CHANGE TIP was CHANGE CONS. SAFE PARK was PARK.
     keep_renamed(["CHANGE\\CONS"], "CHANGE\\TIP", "change-consumables"),
