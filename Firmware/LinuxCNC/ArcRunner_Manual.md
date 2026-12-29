@@ -583,7 +583,7 @@ Use the **`CONVERSATIONAL`** tab to knock out simple shop parts right at the 21.
 - **`STATISTICS` Tab:** Tracks **Pierce Count**, **Cut Length**, **Torch-On Time**, **Probe Time**, and **Program Run Time** for both the current job and a persistent running total (stored in `qtplasmac.prefs`), with individual **`RESET`** buttons and **`Change Consumables`** park/resume support (see Section 6.2).
 
 :::cut-recovery-card
-![QtPlasmaC Cut Recovery Dialog](qtplasmac-ui/qtplasmac_cut_recovery.png)
+![CUT RECOVERY Panel (Shown in Place of JOGGING While a Cut Is Paused)](v25-work/cut_recovery_live.png)
 
 **Recovering from a Mid-Cut Lost Arc (`CUT RECOVERY`):**
 If a slag bridge, worn nozzle, or sudden arc loss interrupts a cut mid-path, you do **not** have to scrap the sheet or restart from line 1:
