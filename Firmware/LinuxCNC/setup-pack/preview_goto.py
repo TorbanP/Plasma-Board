@@ -268,6 +268,38 @@ def format_coords(wx_disp, wy_disp, inch=False):
         return 'X {:.3f}   Y {:.3f} in'.format(wx_disp, wy_disp)
     return 'X {:.1f}   Y {:.1f} mm'.format(wx_disp, wy_disp)
 
+def build_ortho_projection(w, h, distance):
+    """Exact mirror of qt5_graphics.redraw_ortho() lines 899-907:
+        k = (abs(distance or 1)) ** 0.55555
+        l = k * h / w
+        glOrtho(-k, k, -l, l, -1000, 1000.0)
+        gluLookAt(0, 0, 1, 0, 0, 0, 0, 1, 0)
+    Returns a flat 16-float OpenGL column-major projection matrix."""
+    w = float(w)
+    h = float(h)
+    if w <= 0.0 or h <= 0.0:
+        return None
+    ztran = float(distance) if distance else 1.0
+    k = (abs(ztran) or 1.0) ** 0.55555
+    l = k * h / w
+    near, far = -1000.0, 1000.0
+    # glOrtho(-k, k, -l, l, near, far)
+    ortho = [
+        1.0 / k, 0.0, 0.0, 0.0,
+        0.0, 1.0 / l, 0.0, 0.0,
+        0.0, 0.0, -2.0 / (far - near), 0.0,
+        0.0, 0.0, -(far + near) / (far - near), 1.0,
+    ]
+    # gluLookAt(0, 0, 1, 0, 0, 0, 0, 1, 0) is translate(0, 0, -1)
+    look = [
+        1.0, 0.0, 0.0, 0.0,
+        0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        0.0, 0.0, -1.0, 1.0,
+    ]
+    return _mul_4x4_col(ortho, look)
+
+
 
 # ---------------------------------------------------------------------------
 # Qt icon & widgets
@@ -525,6 +557,15 @@ class PreviewGotoController:
         except Exception:
             pass
 
+        try:
+            view_p = getattr(w, 'view_p', None)
+            if view_p is None:
+                view_p = w['view_p']
+            if view_p is not None:
+                view_p.clicked.connect(lambda *_a: self.disarm())
+        except Exception:
+            pass
+
         for sig in ('file-loaded', 'interp-run', 'state-estop', 'state-off', 'not-all-homed'):
             try:
                 self.STATUS.connect(sig, lambda *_a: self.disarm())
@@ -743,10 +784,25 @@ class PreviewGotoController:
             except Exception:
                 pass
 
+    def _debug_enabled(self):
+        import os
+        return bool(os.environ.get('ARCRUNNER_PREVIEW_GOTO_DEBUG') or os.path.exists('/tmp/preview_goto_debug'))
+
+    def _debug_log(self, msg):
+        if not self._debug_enabled():
+            return
+        try:
+            import time
+            with open('/tmp/preview_goto_debug.log', 'a') as fh:
+                fh.write('{:.3f} {}\n'.format(time.time(), msg))
+        except Exception:
+            pass
+
     def _get_matrices(self):
-        """Return (modelview, projection, viewport) from last user_plot or live GL context."""
-        if self._gl_matrices is not None:
-            return self._gl_matrices
+        """Return fresh (modelview, projection, viewport) matching qt5_graphics.redraw_ortho().
+        Computes projection directly from qt5_graphics's live (winfo_width, winfo_height, distance)
+        and reads live GL_MODELVIEW_MATRIX inside makeCurrent() so a stale cache, resizeGL(),
+        or the DRO overlay ortho matrix can never corrupt a pick."""
         gg = getattr(self, 'gg', None)
         if gg is None:
             return None
@@ -756,17 +812,34 @@ class PreviewGotoController:
                 return gg.get_gl_matrices()
             except Exception:
                 pass
+        # Compute directly from live GL_MODELVIEW_MATRIX + qt5_graphics.redraw_ortho() formula
         try:
             from OpenGL import GL
             if hasattr(gg, 'makeCurrent'):
                 gg.makeCurrent()
-            mv = GL.glGetDoublev(GL.GL_MODELVIEW_MATRIX)
-            proj = GL.glGetDoublev(GL.GL_PROJECTION_MATRIX)
-            vp = GL.glGetIntegerv(GL.GL_VIEWPORT)
-            self._gl_matrices = (_flatten_4x4(mv), _flatten_4x4(proj), tuple(int(v) for v in vp))
+            mv = _flatten_4x4(GL.glGetDoublev(GL.GL_MODELVIEW_MATRIX))
+            w = int(gg.winfo_width() if hasattr(gg, 'winfo_width') else gg.width())
+            h = int(gg.winfo_height() if hasattr(gg, 'winfo_height') else gg.height())
+            if w > 0 and h > 0 and not bool(getattr(gg, 'perspective', False)) and hasattr(gg, 'distance'):
+                proj = build_ortho_projection(w, h, getattr(gg, 'distance', 1.0))
+                vp = (0, 0, w, h)
+                if proj is not None:
+                    self._debug_log(
+                        'live_mats w={} h={} dpr={} dist={} mv_t={} proj05=({:.6f},{:.6f}) cached_up={}'.format(
+                            w, h,
+                            getattr(gg, 'devicePixelRatioF', lambda: 1.0)(),
+                            getattr(gg, 'distance', None),
+                            [round(v, 4) for v in mv[12:16]],
+                            proj[0], proj[5],
+                            self._gl_matrices is not None,
+                        )
+                    )
+                    return (mv, proj, vp)
+        except Exception as err:
+            self._debug_log('live_mats err={}'.format(err))
+        if self._gl_matrices is not None:
             return self._gl_matrices
-        except Exception:
-            return None
+        return None
 
     # --------------------------------------------------------- state machine
     def on_target_clicked(self, _checked=False):
@@ -813,9 +886,14 @@ class PreviewGotoController:
 
         if self._timer is not None and self._timer.isActive():
             self._timer.stop()
-        if self.btn is not None and self.btn.isChecked():
-            self.btn.setChecked(False)
-        if self.panel is not None and self.panel.isVisible():
+        if self.btn is not None:
+            try:
+                self.btn.blockSignals(True)
+                self.btn.setChecked(False)
+            finally:
+                self.btn.blockSignals(False)
+            self.btn.update()
+        if self.panel is not None:
             self.panel.hide()
         try:
             self.gg.unsetCursor()
@@ -826,7 +904,9 @@ class PreviewGotoController:
                 self.message(reason, error=False, timeout_ms=4000)
             else:
                 self._clear_status_hint()
-            self._redraw_preview()
+        else:
+            self._clear_status_hint()
+        self._redraw_preview()
 
     def _on_timeout(self):
         if self.state != IDLE:
@@ -870,6 +950,11 @@ class PreviewGotoController:
             float(s.rotation_xy or 0.0),
         )
 
+        self._debug_log(
+            'pick sx={} sy={} gw={} gh={} gl=({:.4f},{:.4f}) mach=({:.2f},{:.2f}) work=({:.2f},{:.2f}) g5x={} rot={}'.format(
+                sx, sy, gw, gh, ix, iy, mx, my, wx, wy, list(s.g5x_offset[:3]), s.rotation_xy
+            )
+        )
         self.picked_internal = (ix, iy, z_plane_gl)
         self.picked_mach = (mx, my)
         self.picked_work = (wx, wy)
