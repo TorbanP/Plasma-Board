@@ -16,8 +16,9 @@ self.user_button_setup(), which QtPlasmaC calls at startup and again on every
 SAVE or RELOAD of the user buttons, and sets self.frFeed from FRAME SPEED
 afterwards. So the setting always wins over the f-value in the button code.
 BAND FRAME runs the same frame_job(), so it uses the same speed.
-usecurrentzheight (self.defaultZ) and the torch/laser framing modes are not
-touched.
+It also forces self.defaultZ = True, so both frames always lift to safe Z
+first and any "usecurrentzheight" in the button code is ignored. The
+torch/laser framing modes are not touched.
 
 No system .ui or handler file is modified.
 """
@@ -173,6 +174,13 @@ class FrameSpeedController:
             self.h.frFeed = float(self.machine_units_feed())
         except Exception:
             pass
+        # Always frame at safe Z (owner, Dec 29 2026): ignore any
+        # "usecurrentzheight" in the button code, so frame_job() first does
+        # G53 G0 Z(zMax - THC max offset) before moving in X/Y.
+        try:
+            self.h.defaultZ = True
+        except Exception:
+            pass
 
     def _wrap_user_button_setup(self) -> None:
         h = self.h
@@ -313,5 +321,7 @@ class FrameSpeedController:
             want = float(self.machine_units_feed())
             if abs(float(getattr(self.h, "frFeed", want)) - want) > 1e-6:
                 self.h.frFeed = want
+            if getattr(self.h, "defaultZ", True) is not True:
+                self.h.defaultZ = True
         except Exception:
             pass
