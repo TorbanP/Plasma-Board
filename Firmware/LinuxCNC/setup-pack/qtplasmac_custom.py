@@ -89,10 +89,12 @@ self.invert_pin_state = _arcrunner_invert_pin_state
 # defined here cannot see other names defined here. Every helper is stored on
 # self and called through self.
 import math as _ar_math
+import time as _ar_time
 
 self.arcrunnerBand = {'active': False, 'points': None, 'queue': [], 'slot': None, 'hooked': False,
-                      'started': False, 'g1left': 0}
+                      'started': False, 'g1left': 0, 'frame_busy': False, 'frame_t0': 0.0}
 self.arcrunnerMath = _ar_math
+self.arcrunnerTime = _ar_time
 
 
 def _ar_band_button(_self=self):
@@ -452,6 +454,8 @@ def _ar_frame_job(state, _self=self):
     band['queue'] = []
     band['started'] = False
     band['g1left'] = 0
+    band['frame_busy'] = False
+    band['frame_t0'] = _self.arcrunnerTime.monotonic()
     laser = _self.w['laser']
     hide_laser = False
     try:
@@ -466,6 +470,7 @@ def _ar_frame_job(state, _self=self):
         band['points'] = None
         band['queue'] = []
         band['started'] = False
+        band['frame_t0'] = _self.arcrunnerTime.monotonic()
 
 
 def _ar_band_pressed(_self=self):
@@ -495,9 +500,77 @@ self.arcrunnerOrigCallMdi = ACTION.CALL_MDI
 self.bounds_check = _ar_bounds_check
 self.frame_job = _ar_frame_job
 ACTION.CALL_MDI = _ar_call_mdi
+def _ar_motion_type_changed(value, _self=self):
+    """Hold off stock QtPlasmaC's switch to MANUAL mode on motion_type == 0
+    while a frame or queued MDI sequence is active. Between queued MDI moves
+    (safe-Z lift, rapid to first corner, short hull edges at high FRAME SPEED)
+    motion_type can briefly drop to 0; calling SET_MANUAL_MODE() then aborts
+    the remaining MDI queue (mdi_execute_abort)."""
+    if value == 0:
+        if getattr(_self, 'framing', False):
+            return
+        try:
+            if getattr(STATUS.stat, 'queued_mdi_commands', 0) > 0:
+                return
+        except Exception:
+            pass
+    return _self.arcrunnerOrigMotionTypeChanged(value)
+
+
+def _ar_interp_idle(obj, _self=self):
+    """Do not switch back to MANUAL mode while queued MDI moves are still
+    pending or a frame has just been queued."""
+    try:
+        if getattr(STATUS.stat, 'queued_mdi_commands', 0) > 0:
+            return
+    except Exception:
+        pass
+    band = _self.arcrunnerBand
+    if getattr(_self, 'framing', False) and not band['frame_busy']:
+        if (_self.arcrunnerTime.monotonic() - band['frame_t0']) < 1.5:
+            return
+    return _self.arcrunnerOrigInterpIdle(obj)
+
+
+def _ar_update_periodic(_self=self):
+    """Keep stock update_periodic() from ending self.framing before queued
+    MDI moves have actually started and drained."""
+    band = _self.arcrunnerBand
+    if getattr(_self, 'framing', False):
+        try:
+            idle = STATUS.is_interp_idle()
+            queued = getattr(STATUS.stat, 'queued_mdi_commands', 0)
+            mtype = getattr(STATUS.stat, 'motion_type', 0)
+        except Exception:
+            idle, queued, mtype = True, 0, 0
+        if (not idle) or queued > 0 or mtype != 0:
+            band['frame_busy'] = True
+        still_starting = (not band['frame_busy']) and (
+            (_self.arcrunnerTime.monotonic() - band['frame_t0']) < 1.5
+        )
+        if queued > 0 or mtype != 0 or still_starting:
+            _self.framing = False
+            try:
+                return _self.arcrunnerOrigUpdatePeriodic()
+            finally:
+                _self.framing = True
+    else:
+        band['frame_busy'] = False
+    return _self.arcrunnerOrigUpdatePeriodic()
+
+
 self.arcrunnerBandPressed = _ar_band_pressed
 self.arcrunnerLaserMode = _ar_laser_mode
 self.arcrunnerBandButton = _ar_band_button
+if hasattr(self, 'motion_type_changed'):
+    self.arcrunnerOrigMotionTypeChanged = self.motion_type_changed
+    self.motion_type_changed = _ar_motion_type_changed
+if hasattr(self, 'interp_idle'):
+    self.arcrunnerOrigInterpIdle = self.interp_idle
+    self.interp_idle = _ar_interp_idle
+if hasattr(self, 'update_periodic'):
+    self.arcrunnerOrigUpdatePeriodic = self.update_periodic
+    self.update_periodic = _ar_update_periodic
 # ---- end ArcRunner BAND FRAME ----
 
 # ---- ArcRunner laser offset pins and shutdown wording ----
