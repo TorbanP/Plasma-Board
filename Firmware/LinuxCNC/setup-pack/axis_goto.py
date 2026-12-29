@@ -80,7 +80,10 @@ QLabel#ag_msg {{ color: {estop}; font-size: 13pt; font-weight: 600; }}
 QPushButton {{
     color: {fg}; background-color: {bgalt}; border: 2px solid {frame}; border-radius: 6px;
     font-family: "IBM Plex Mono", monospace; font-size: 24pt; font-weight: 600;
-    min-width: 84px; min-height: 64px;
+    /* 112px content width: QtPlasmaC's app stylesheet adds margin: 4 to every
+       dialog button, and CANCEL (18pt) needs about 96px, so the old 84px
+       minimum let the label run into the button border. */
+    min-width: 112px; min-height: 64px;
 }}
 QPushButton:pressed {{ background-color: {hl}; color: {bg}; }}
 QPushButton#ag_go {{ background-color: {frame}; color: {bg}; font-family: "IBM Plex Sans", sans-serif; }}
