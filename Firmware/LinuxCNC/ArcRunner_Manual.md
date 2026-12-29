@@ -388,7 +388,7 @@ Below them are **18 user buttons in 9 rows of 2** (slots 1–16 and 19–20), pl
 | Row 6 | **`WATER UP`** (slot 11) — toggles `qtplasmac.ext_out_0`, the water-table fill valve output. | **`WATER DOWN`** (slot 12) — toggles `qtplasmac.ext_out_1`, the drain/vent valve output. |
 | Row 7 | **`AUTO DRAIN`** (slot 13) — toggles `qtplasmac.ext_out_2`, automatic water-table drain at the end of a job (Appendix D). | **`TORCH MODE`** ↔ **`LASER MODE`** (slot 14) — toggles the shared Torch/Laser mode latch in `arcrunner_postgui.hal`. The label follows the latch, and the button lights up in Laser Mode. The gamepad uses the same latch (Appendix A). |
 | Row 8 | **`ARC MANUAL`** (slot 15) — opens this manual (`ArcRunner_Manual.pdf`) in a viewer on top of ArcRunner. | **`QT MANUAL`** (slot 16) — opens the built-in LinuxCNC QtPlasmaC documentation. |
-| Row 9 | **`G-CODE REF`** (slot 19) — `%./gcode_reference.py`: opens the scrollable, searchable LinuxCNC G-code cheat sheet (ArcRunner/QtPlasmaC codes first, then the rest grouped by purpose) in an on-top window. Reference-only (never talks to LinuxCNC), so it can stay open while a job is running; tapping it again brings the existing window to the front. | **`CALC`** (slot 20) — `shop_calc.py`: opens LinuxCNC's built-in calculator as a general shop calculator. It has digits, `+` `−` `×` `÷`, `SQRT`, `x²`, `1/x`, memory (`MC` `MR` `MS` `M+`), `-> MM` / `-> INCH` conversion, `25.4/X`, and `X POS`, `Y POS` and `Z POS` buttons that each read in that axis's current position (work coordinates). They are available once the machine is homed, and they only read the position; they never move the machine. It opens centred on the screen, modal and on top; **`EXIT`**, directly below **`=`** on the right, closes it (there is no `APPLY`, because there is nothing to apply the result to). It does not move the machine, so it stays green and works while a job is running. |
+| Row 9 | **`G-CODE REF`** (slot 19) — `%./gcode_reference.py`: opens a searchable G-code cheat sheet in an on-top window. It never talks to LinuxCNC, so it can stay open during a job. | **`CALC`** (slot 20) — `shop_calc.py`: opens LinuxCNC's built-in calculator, with mm/inch conversion and `X POS`, `Y POS` and `Z POS` buttons that read in the current work position once homed. **`EXIT`** sits below **`=`**. It never moves the machine, so it stays green and works during a job. |
 | DRO Bar | **`GOTO HOME`** (slot 17) — rapids to machine home (`X 0`, `Y 0`, `Z 95 mm` on the sim); shown in the DRO top bar next to `HOME ALL` (Section 4.1.7). | **`CUT SETUP`** (slot 18) — `%./cut_setup.py`: reopens the LightBurn Cut Setup review window (`kerf_review.py`) while idle; shown in the DRO top bar beside `GOTO HOME` (Section 3.3). |
 :::
 
@@ -429,14 +429,17 @@ The six jog buttons are 64×64 px touch buttons with an arrow and the axis name.
 
 ![G-code Bar (CLEAR, File Name / OPEN, RELOAD)](qtplasmac-ui/v22/panel_gcode_bar_v22.png)
 
-![DRO Panel — Top Bar with GOTO HOME & CUT SETUP, and Per-Axis GO Buttons Beside Each Readout](v25-work/dro_live_crop.png)
-
 | Control | What it does |
 |---|---|
 | **`CLEAR`** | Unloads the program. If a program was loaded, the default material is selected again. If no program is loaded, it resets the preview to the full-table view. |
 | **File name / `OPEN`** | The middle of the bar shows the loaded file name. Tap it to open the file browser over the preview, starting in `~/linuxcnc/nc_files`. Tap it again to close the browser. |
 | **`RELOAD`** | Reloads the current program from disk, for example after editing it. |
 | **G-code listing** | The loaded program with line numbers. The current line is highlighted while it runs. |
+
+![DRO Panel — Top Bar with GOTO HOME & CUT SETUP, and Per-Axis GO Buttons Beside Each Readout](v25-work/dro_live_crop.png)
+
+| Control | What it does |
+|---|---|
 | **`HOME ALL`** | Homes all axes in `HOME_SEQUENCE` order (Z up to its top stop first, then X left, then tandem Y1+Y2 front together). The label always reads `HOME ALL`. If every axis is already homed, the first press unhomes all axes and a second press rehomes them. |
 | **`GOTO HOME`** (slot 17) | Rapids to the joint home positions: machine `X 0`, `Y 0`, `Z 95 mm` (`3.74 in`) on the simulator. It is enabled only when the machine is on, idle and homed. |
 | **`CUT SETUP`** (slot 18) | Reopens the ArcRunner **`CUT SETUP`** review dialog (`kerf_review.py`) for the loaded LightBurn file while idle (Section 3.3). |
@@ -445,6 +448,11 @@ The six jog buttons are 64×64 px touch buttons with an arrow and the axis name.
 | **`CAMERA`** | Opens the camera view over the preview, for setting an origin with or without rotation. Shown only when a camera offset is saved. The simulator has one saved (`[CAMERA_OFFSET]` `X 25.0`), so `CAMERA` is visible in the screenshots. |
 | **`SHEET ALIGN`** | ArcRunner sheet alignment: tap, then set **`SET 1ST POINT`** and **`SET 2ND POINT`** on one sheet edge. Work `X0 Y0` goes on the 1st point and the job rotates to match the edge, with no automatic motion. While a rotation is active the button is amber and reads **`RESET ALIGN`**; tap it to clear the rotation (Section 2.3). Shown only when a non-zero `[LASER_OFFSET]` is saved. |
 | **`X0Y0`** | Sets the current torch position as work `X0 Y0`. |
+
+Each axis row (`X`, `Y`, `Z`) has these controls:
+
+| Control | What it does |
+|---|---|
 | **`HOME`** (per axis) | Homes that axis on demand (`HOME Y` rehomes tandem Y1+Y2 together). **Rehoming an already-homed axis takes two presses:** the first press unhomes it, and the second press homes it. Solo `HOME X` or `HOME Y` is blocked with a warning if Z is unhomed or below `-5.0 mm` (`-0.20 in`). |
 | **Axis letter** (`X`, `Y`, `Z`) | Names the axis. It is dimmed until that axis is homed. |
 | **Readout** | The axis position in the current work coordinate system, in mm or inches. |
