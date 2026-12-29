@@ -456,6 +456,22 @@ fi
 cp -f "$PACK_DIR/preview_goto.py" "$CFG/preview_goto.py"
 echo "Preview tap-to-go button -> $CFG/preview_goto.py"
 
+# preview_overlay.py: always-on torch/laser crosshairs, STOCK layer, and saved fixtures.
+if [ -f "$CFG/preview_overlay.py" ] && ! cmp -s "$PACK_DIR/preview_overlay.py" "$CFG/preview_overlay.py"; then
+    backup "$CFG/preview_overlay.py"
+fi
+cp -f "$PACK_DIR/preview_overlay.py" "$CFG/preview_overlay.py"
+echo "Preview overlay -> $CFG/preview_overlay.py"
+
+# Sample arcrunner_fixtures.gc: copy only if no fixtures file exists yet.
+FIXTURES_DIR="$HOME/linuxcnc/nc_files/G-Code"
+FIXTURES_DST="$FIXTURES_DIR/arcrunner_fixtures.gc"
+if [ -f "$PACK_DIR/arcrunner_fixtures.gc" ] && [ ! -f "$FIXTURES_DST" ]; then
+    mkdir -p "$FIXTURES_DIR"
+    cp "$PACK_DIR/arcrunner_fixtures.gc" "$FIXTURES_DST"
+    echo "Sample fixtures file -> $FIXTURES_DST"
+fi
+
 # tip_change.py: tip-change consumable-life reset prompts (imported by qtplasmac_custom.py).
 if [ -f "$CFG/tip_change.py" ] && ! cmp -s "$PACK_DIR/tip_change.py" "$CFG/tip_change.py"; then
     backup "$CFG/tip_change.py"

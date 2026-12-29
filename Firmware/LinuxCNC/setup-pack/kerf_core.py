@@ -47,6 +47,7 @@ LAYER_ROLES: Dict[str, str] = {
     "DIMPLE": "dimple",
     "MARKAIR": "mark_air",
     "MARKARGON": "mark_argon",
+    "STOCK": "stock",
 }
 LAYER_COMMENT_RE = re.compile(r"^\s*(?:;|\()\s*layer\b[ \t:]*(.*?)\s*\)?\s*$", re.IGNORECASE)
 
@@ -77,8 +78,89 @@ def mark_gas(c: "Contour") -> Optional[str]:
     return None
 
 
+def is_stock(c: "Contour") -> bool:
+    return getattr(c, "role", "cut") == "stock"
+
+
+def is_stock_border(c: "Contour") -> bool:
+    return is_stock(c) and getattr(c, "cut_type", "") == "stock_border"
+
+
+def is_stock_void(c: "Contour") -> bool:
+    return is_stock(c) and getattr(c, "cut_type", "") == "stock_void"
+
+
 def is_non_cut(c: "Contour") -> bool:
-    return is_dimple(c) or is_mark(c)
+    return is_dimple(c) or is_mark(c) or is_stock(c)
+
+
+STOCK_COMMENT_PREFIX = ";ArcRunner:stock "
+STOCK_CONT_PREFIX = ";ArcRunner:stock+ "
+
+
+def format_stock_comments(stocks: Sequence["Contour"], max_line_len: int = 160) -> List[str]:
+    """Serialize STOCK contours as short G-code comment lines (<255 chars for LinuxCNC).
+
+    Format:
+      ;ArcRunner:stock <border|void> <closed|open> x1,y1 x2,y2 ...
+      ;ArcRunner:stock+ xN,yN ...
+    """
+    out: List[str] = []
+    for c in sorted(stocks, key=lambda x: x.orig_index):
+        if len(c.points) < 2:
+            continue
+        kind = "void" if is_stock_void(c) else "border"
+        closed_tag = "closed" if c.is_closed else "open"
+        header = f"{STOCK_COMMENT_PREFIX}{kind} {closed_tag}"
+        cur = header
+        for pt in c.points:
+            tok = f" {pt[0]:.3f},{pt[1]:.3f}"
+            if len(cur) + len(tok) > max_line_len and cur != header and cur != STOCK_CONT_PREFIX.rstrip():
+                out.append(cur)
+                cur = STOCK_CONT_PREFIX.rstrip() + tok
+            else:
+                cur += tok
+        if cur != header and cur != STOCK_CONT_PREFIX.rstrip():
+            out.append(cur)
+    return out
+
+
+def parse_stock_comments(text: str) -> List[Dict[str, object]]:
+    """Parse ;ArcRunner:stock / ;ArcRunner:stock+ comment lines back into polylines."""
+    items: List[Dict[str, object]] = []
+    cur: Optional[Dict[str, object]] = None
+    for raw_line in text.splitlines():
+        s = raw_line.strip()
+        if s.startswith(STOCK_COMMENT_PREFIX):
+            rest = s[len(STOCK_COMMENT_PREFIX):].strip().split()
+            if len(rest) < 2:
+                cur = None
+                continue
+            kind = "void" if rest[0].lower() == "void" else "border"
+            closed = rest[1].lower() == "closed"
+            pts: List[Point] = []
+            for tok in rest[2:]:
+                if "," in tok:
+                    xs, ys = tok.split(",", 1)
+                    try:
+                        pts.append((float(xs), float(ys)))
+                    except ValueError:
+                        pass
+            cur = {"kind": kind, "closed": closed, "points": pts}
+            items.append(cur)
+        elif s.startswith(STOCK_CONT_PREFIX) and cur is not None:
+            pts_list = cur["points"]
+            for tok in s[len(STOCK_CONT_PREFIX):].strip().split():
+                if "," in tok:
+                    xs, ys = tok.split(",", 1)
+                    try:
+                        pts_list.append((float(xs), float(ys)))
+                    except ValueError:
+                        pass
+        elif s and not s.startswith(";"):
+            # Stock comments live in the header; stop extending once G-code begins
+            cur = None
+    return [it for it in items if len(it["points"]) >= 2]
 
 
 def marking_settings_for_material(
@@ -538,6 +620,116 @@ def shape_numbers(contours: List[Contour]) -> Dict[int, int]:
     return nums
 
 
+def _classify_stock_contours(stocks: List[Contour]) -> None:
+    """Classify STOCK shapes into sheet borders (outermost, even depth) and
+    used/void cutouts (nested inside a border, odd depth)."""
+    closed_s = [c for c in stocks if c.is_closed and len(c.points) >= 3]
+    bboxes = {c.id: _bbox(c.points) for c in closed_s}
+    areas = {c.id: abs(signed_area(c.points)) for c in closed_s}
+    for c in stocks:
+        c.depth = 0
+        c.has_overlap = False
+        c.too_small = False
+        c.enclosing_ids = []
+        if c.is_closed and len(c.points) >= 3:
+            pt = c.points[0]
+            for other in closed_s:
+                if other.id == c.id:
+                    continue
+                if areas[other.id] <= areas[c.id] + 1e-6:
+                    continue
+                ob = bboxes[other.id]
+                if not (ob[0] - 1e-6 <= pt[0] <= ob[2] + 1e-6 and
+                        ob[1] - 1e-6 <= pt[1] <= ob[3] + 1e-6):
+                    continue
+                if point_in_polygon(pt, other.points):
+                    c.enclosing_ids.append(other.id)
+            c.depth = len(c.enclosing_ids)
+            kind = "stock_void" if (c.depth % 2 == 1) else "stock_border"
+        else:
+            kind = "stock_border"
+        c.default_type = kind
+        c.cut_type = kind
+
+
+def check_stock_bounds(contours: List[Contour], tol: float = 0.5) -> List[str]:
+    """Return non-blocking warnings if any cut, mark, or dimple path falls
+    outside the STOCK border(s) or crosses into a STOCK used/void area."""
+    borders = [c for c in contours if is_stock_border(c) and c.is_closed and len(c.points) >= 3]
+    voids = [c for c in contours if is_stock_void(c) and c.is_closed and len(c.points) >= 3]
+    if not borders and not voids:
+        return []
+
+    outside_count = 0
+    void_count = 0
+    for c in contours:
+        if is_stock(c):
+            continue
+        pts = [dimple_center(c)] if is_dimple(c) else list(c.points)
+        if not pts:
+            continue
+
+        if borders:
+            out_hit = False
+            for pt in pts:
+                inside_any = False
+                for b in borders:
+                    if point_in_polygon(pt, b.points) or _point_to_poly_dist(pt, b.points, closed=True) <= tol:
+                        inside_any = True
+                        break
+                if not inside_any:
+                    out_hit = True
+                    break
+            if not out_hit and len(pts) >= 2:
+                # Also check if any segment crosses outside a border
+                segs = list(zip(pts[:-1], pts[1:]))
+                if c.is_closed and len(pts) >= 3:
+                    segs.append((pts[-1], pts[0]))
+                for a, bpt in segs:
+                    mid = ((a[0] + bpt[0]) * 0.5, (a[1] + bpt[1]) * 0.5)
+                    if not any(
+                        point_in_polygon(mid, b.points) or _point_to_poly_dist(mid, b.points, closed=True) <= tol
+                        for b in borders
+                    ):
+                        out_hit = True
+                        break
+            if out_hit:
+                outside_count += 1
+
+        if voids:
+            v_hit = False
+            for v in voids:
+                vb = _bbox(v.points)
+                cb = _bbox(pts)
+                if not _bbox_overlap(vb, cb, tol):
+                    continue
+                for pt in pts:
+                    if point_in_polygon(pt, v.points) and _point_to_poly_dist(pt, v.points, closed=True) > tol:
+                        v_hit = True
+                        break
+                if not v_hit and len(pts) >= 2:
+                    segs = list(zip(pts[:-1], pts[1:]))
+                    if c.is_closed and len(pts) >= 3:
+                        segs.append((pts[-1], pts[0]))
+                    for a, bpt in segs:
+                        if _segment_crosses_poly(a, bpt, v.points, closed=True):
+                            v_hit = True
+                            break
+                if v_hit:
+                    break
+            if v_hit:
+                void_count += 1
+
+    warns: List[str] = []
+    if outside_count:
+        noun = "path" if outside_count == 1 else "paths"
+        warns.append(f"Stock: {outside_count} cut/mark {noun} extend outside the stock border.")
+    if void_count:
+        noun = "path" if void_count == 1 else "paths"
+        warns.append(f"Stock: {void_count} cut/mark {noun} cross into a used area.")
+    return warns
+
+
 def analyze_contours(contours: List[Contour],
                      overrides: Optional[Dict[int, str]] = None) -> List[str]:
     """Classify closed contours by nesting depth, detect overlaps, apply overrides."""
@@ -564,7 +756,10 @@ def analyze_contours(contours: List[Contour],
         c.enclosing_ids = []
         c.default_type = c.role
         c.cut_type = c.role
-    if dimples or marks:
+    stocks = [c for c in contours if is_stock(c)]
+    if stocks:
+        _classify_stock_contours(stocks)
+    if dimples or marks or stocks:
         contours = [c for c in contours if not is_non_cut(c)]
     closed = [c for c in contours if c.is_closed]
 
@@ -1514,10 +1709,12 @@ def generate_gcode(plans: List[CutPlan], kerf_width: float,
                    marking_style: str = "light",
                    material_num: Optional[int] = None,
                    machine_profile: Optional[dict] = None,
-    kerf_override_material: Optional[float] = None) -> str:
+    kerf_override_material: Optional[float] = None,
+                   stocks: Optional[List[Contour]] = None) -> str:
     dimples = dimples or []
     marks_air = marks_air or []
     marks_argon = marks_argon or []
+    stocks = stocks or []
     style_norm = "heavy" if str(marking_style or "light").strip().lower() == "heavy" else "light"
 
     # Resolve marking groups in fixed order: MARKAIR then MARKARGON.
@@ -1555,6 +1752,8 @@ def generate_gcode(plans: List[CutPlan], kerf_width: float,
         lines.append(f";ArcRunner:orig-material={orig_mat_num} {material_name}".rstrip())
     for sg in skipped_mark_gases:
         lines.append(f";ArcRunner:skipped mark_{sg} (not supported by active plasma profile)")
+    if stocks:
+        lines.extend(format_stock_comments(stocks))
     lines.extend([
         "G21 G90 G64 P0.05",
         "G17 G40 G54",
@@ -1754,7 +1953,10 @@ def process_gcode(
     dimples = [c for c in contours if is_dimple(c)]
     marks_air = [c for c in contours if c.role == "mark_air"]
     marks_argon = [c for c in contours if c.role == "mark_argon"]
+    stocks = [c for c in contours if is_stock(c)]
     cut_contours = [c for c in contours if not is_non_cut(c)]
+    if stocks:
+        warnings.extend(check_stock_bounds(contours))
 
     if dimples and _pm is not None and not _pm.has_dimple(machine_profile):
         warnings.append(
@@ -1845,6 +2047,7 @@ def process_gcode(
         material_num=material_num,
         machine_profile=machine_profile,
         kerf_override_material=material_kerf if override_active else None,
+        stocks=stocks,
     )
 
     return FilterResult(

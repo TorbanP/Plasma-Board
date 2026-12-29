@@ -769,6 +769,28 @@ except Exception as _ar_sa_err:
         pass
 # ---- end ArcRunner SHEET ALIGN button ----
 
+# ---- ArcRunner preview overlay (preview_overlay.py) ----
+# Always-on live torch (#00FF66) and laser (#FF3B3B) crosshairs, LightBurn
+# STOCK layer outlines/hatched voids (#8A9A90), and saved table fixtures
+# (#5A7FA8, machine coordinates, 10 mm clearance warnings).
+# Initialized BEFORE PreviewGotoController so the amber tap-to-go marker
+# always draws on top.
+try:
+    import os as _ar_po_os
+    import sys as _ar_po_sys
+    _ar_po_dir = getattr(self.PATHS, 'CONFIGPATH', '') or _ar_po_os.getcwd()
+    if _ar_po_dir and _ar_po_dir not in _ar_po_sys.path:
+        _ar_po_sys.path.insert(0, _ar_po_dir)
+    import preview_overlay as _ar_po_mod
+    self.arcrunnerPreviewOverlay = _ar_po_mod.PreviewOverlayController(self, hal, STATUS, linuxcnc)
+except Exception as _ar_po_err:
+    self.arcrunnerPreviewOverlay = None
+    try:
+        STATUS.emit('update-machine-log', 'Preview Overlay init error: {}'.format(_ar_po_err), 'TIME')
+    except Exception:
+        pass
+# ---- end ArcRunner preview overlay ----
+
 # ---- ArcRunner preview tap-to-go (preview_goto.py) ----
 # Adds a checkable target button under Z in the preview right-edge strip.
 # One-shot pick shows a crosshair and a floating MOVE panel at the bottom of

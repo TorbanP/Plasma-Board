@@ -1,0 +1,18 @@
+; ArcRunner Saved Fixtures (machine coordinates, mm)
+; Drawn as display-only steel-blue (#5A7FA8) outlines on the main preview.
+; Fixtures stay fixed in MACHINE coordinates — they do NOT rotate with SHEET ALIGN.
+;
+; Export from LightBurn with the machine origin at G54 X0 Y0 (plain G0/G1/G2/G3).
+; Use ";name <label>" comments to name each clamp or fixture for the 10 mm
+; clearance warning on program load and CYCLE START.
+;
+; Reloads automatically within ~2 seconds whenever you save this file.
+; Uncomment the example clamp below (or replace with your own table fixtures):
+;
+; ;name Front-Left Clamp
+; G21 G90
+; G0 X40 Y10
+; G1 X140 Y10
+; G1 X140 Y55
+; G1 X40 Y55
+; G1 X40 Y10

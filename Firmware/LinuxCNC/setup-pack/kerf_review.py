@@ -63,6 +63,7 @@ C_RED = "#ff4d4d"
 C_METAL = "#1b2b20"
 C_DIMPLE = "#f5f5f5"   # dimple (spotting) markers
 C_MARK_AIR = "#ffe047"     # MARKAIR layer (yellow-gold, solid)
+C_STOCK = "#8A9A90"        # STOCK layer border & void outlines (dim grey)
 C_MARK_ARGON = "#a78bfa"   # MARKARGON layer (violet, solid)
 
 _FONTS_LOADED = False
@@ -405,6 +406,37 @@ class CutCanvasWidget(QWidget):
 
         self._compute_transform()
 
+        # 0. Draw LightBurn STOCK layer (display-only: borders = grey outline,
+        #    used/void shapes = subtle dark fill + 45-deg hatch + grey outline).
+        #    Never selectable, flippable, or counted as cuts.
+        stocks = [c for c in self._result.contours if kc.is_stock(c)]
+        if stocks:
+            stock_borders = [c for c in stocks if not kc.is_stock_void(c)]
+            stock_voids = [c for c in stocks if kc.is_stock_void(c)]
+            for c in stock_borders:
+                if len(c.points) < 2:
+                    continue
+                spts = [self._to_screen(pt) for pt in c.points]
+                if c.is_closed:
+                    spts.append(spts[0])
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(QColor(C_STOCK), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                p.drawPolyline(QPolygonF(spts))
+            for c in stock_voids:
+                if len(c.points) < 3:
+                    continue
+                poly = QPolygonF([self._to_screen(pt) for pt in c.points])
+                # Subtle dark fill + diagonal hatch so voids clearly read as "no material"
+                p.setPen(Qt.NoPen)
+                p.setBrush(QBrush(QColor(138, 154, 144, 24)))
+                p.drawPolygon(poly)
+                hatch_brush = QBrush(QColor(138, 154, 144, 95), Qt.BDiagPattern)
+                p.setBrush(hatch_brush)
+                p.drawPolygon(poly)
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(QColor(C_STOCK), 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+                p.drawPolygon(poly)
+
         # 1. Shade kept metal (sorted by nesting depth)
         closed = [c for c in self._result.contours if c.is_closed and not kc.is_non_cut(c)]
         for c in sorted(closed, key=lambda x: x.depth):
@@ -603,6 +635,8 @@ class LegendWidget(QWidget):
         ("dimple", C_DIMPLE, "Dimple", None),
         ("line", C_MARK_AIR, "Mark Air", None),
         ("line", C_MARK_ARGON, "Mark Argon", None),
+        ("line", C_STOCK, "Stock", None),
+        ("used", C_STOCK, "Used", None),
     ]
 
     def __init__(self, parent=None):
@@ -617,7 +651,7 @@ class LegendWidget(QWidget):
 
     def _item_w(self, fm, item, s: float) -> float:
         kind, _col, label, _dash = item
-        sym = {"line": 22 * s + 5 * s, "pierce": 13 * s, "dimple": 17 * s}[kind]
+        sym = {"line": 22 * s + 5 * s, "pierce": 13 * s, "dimple": 17 * s, "used": 18 * s}[kind]
         return sym + fm.horizontalAdvance(label)
 
     def content_right(self) -> float:
@@ -659,6 +693,19 @@ class LegendWidget(QWidget):
                     p.setPen(QColor(col))
                     p.drawText(QPointF(x + line_w + 5 * s, base), label)
                     x += line_w + 5 * s + fm.horizontalAdvance(label) + gap
+                elif kind == "used":
+                    rect = QRectF(x, y - 5.5 * s, 12 * s, 11 * s)
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QBrush(QColor(138, 154, 144, 28)))
+                    p.drawRect(rect)
+                    p.setBrush(QBrush(QColor(138, 154, 144, 115), Qt.BDiagPattern))
+                    p.drawRect(rect)
+                    p.setBrush(Qt.NoBrush)
+                    p.setPen(QPen(QColor(col), 1.4 * s))
+                    p.drawRect(rect)
+                    p.setPen(QColor(col))
+                    p.drawText(QPointF(x + 17 * s, base), label)
+                    x += 18 * s + fm.horizontalAdvance(label) + gap
                 elif kind == "pierce":
                     p.setPen(Qt.NoPen)
                     p.setBrush(QBrush(QColor(C_RED)))
@@ -1405,6 +1452,9 @@ class CutSetupDialog(QDialog):
             parts.append(f"{ma_c} mark air")
         if mg_c:
             parts.append(f"{mg_c} mark argon")
+        stock_warns = [w for w in self._result.warnings if w.startswith("Stock:")]
+        if stock_warns:
+            parts.append("⚠ " + " ".join(stock_warns))
         self.counts_lbl.setText("  ".join(parts))
 
     def _target_screen(self):

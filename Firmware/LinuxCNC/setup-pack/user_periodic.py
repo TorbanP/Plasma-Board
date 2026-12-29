@@ -986,6 +986,16 @@ except Exception:
     pass
 # ---- end ArcRunner plasma machine selector ----
 
+# ---- ArcRunner preview overlay ----
+# Polls arcrunner_fixtures.gc mtime (~2 s), tracks stock comments, and keeps
+# live torch/laser crosshairs repainted during jogs.
+try:
+    if getattr(self, 'arcrunnerPreviewOverlay', None) is not None:
+        self.arcrunnerPreviewOverlay.tick()
+except Exception:
+    pass
+# ---- end ArcRunner preview overlay ----
+
 # ---- ArcRunner preview tap-to-go ----
 # Keeps PreviewGotoController built, disarms if machine leaves ready state,
 # and restores G91/task mode after a move completes.
