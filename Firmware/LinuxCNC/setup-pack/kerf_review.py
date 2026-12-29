@@ -16,7 +16,7 @@ import os
 import time
 from typing import Dict, List, Optional, Tuple
 
-from PyQt5.QtCore import Qt, QPointF, QRectF, QTimer, QEvent
+from PyQt5.QtCore import Qt, QPointF, QRectF, QTimer, QEvent, QObject
 from PyQt5.QtGui import (
     QBrush,
     QColor,
@@ -878,6 +878,36 @@ class LegendWidget(QWidget):
 # Cut Setup Review Dialog
 # ---------------------------------------------------------------------------
 
+class _ButtonSizeFilter(QObject):
+    """Keeps CUT SETUP button sizes when a single button is re-polished.
+
+    A click that changes a button's checked state or its "active" property
+    makes Qt re-apply the application stylesheet to that button only, which
+    resets its min/max size to the app's 80 px dialog-button width. The
+    restore runs after the event has been handled (deferred to the next
+    event-loop pass), so the stylesheet cannot override it again.
+    """
+
+    _WATCH = frozenset((
+        QEvent.StyleChange, QEvent.Polish, QEvent.PolishRequest,
+        QEvent.DynamicPropertyChange, QEvent.Resize, QEvent.FontChange,
+        QEvent.PaletteChange, QEvent.EnabledChange, QEvent.Show,
+        QEvent.LayoutRequest,
+    ))
+
+    def __init__(self, dlg):
+        super().__init__(dlg)
+        self._dlg = dlg
+
+    def eventFilter(self, obj, event):
+        if event.type() in self._WATCH:
+            try:
+                self._dlg._schedule_button_size_restore()
+            except RuntimeError:
+                pass
+        return False
+
+
 class CutSetupDialog(QDialog):
     """ArcRunner CUT SETUP modal dialog matching d_with_text.png."""
 
@@ -952,6 +982,14 @@ class CutSetupDialog(QDialog):
             (b, b.minimumSize(), b.maximumSize()) for b in self.findChildren(QPushButton)
         ]
         self._restoring_sizes = False
+        self._size_restore_pending = False
+        # Clicking a toggle re-polishes that one button (the "active" property
+        # is set and style().unpolish/polish is called), and QtPlasmaC's app
+        # stylesheet then puts "QDialog QPushButton { width: 80px }" back on it.
+        # The dialog itself gets no event for that, so watch every button.
+        self._btn_size_filter = _ButtonSizeFilter(self)
+        for b, _mn, _mx in self._fixed_btns:
+            b.installEventFilter(self._btn_size_filter)
         # Lead-in default: greater of 5 mm and the selected material's thickness,
         # unless this file already has a manually adjusted lead-in.
         if self._lead_in_manual:
@@ -1506,6 +1544,9 @@ class CutSetupDialog(QDialog):
         for b in (arc_b, line_b):
             b.style().unpolish(b)
             b.style().polish(b)
+        # Re-polishing lets the app stylesheet reset the button size; undo it now,
+        # before the next repaint, so the button never shows the smaller size.
+        self._restore_button_sizes()
 
     def _selected_material_name(self) -> str:
         return self.mat_combo.currentText()
@@ -1531,6 +1572,9 @@ class CutSetupDialog(QDialog):
         for b in (first, second):
             b.style().unpolish(b)
             b.style().polish(b)
+        # Re-polishing lets the app stylesheet reset the button size; undo it now,
+        # before the next repaint, so the button never shows the smaller size.
+        self._restore_button_sizes()
 
     def _place_lead(self, contour_id: int, world_pt: kc.Point) -> None:
         if not self._result:
@@ -1561,6 +1605,7 @@ class CutSetupDialog(QDialog):
         self.kf_override_btn.setProperty("active", "true" if on else "false")
         self.kf_override_btn.style().unpolish(self.kf_override_btn)
         self.kf_override_btn.style().polish(self.kf_override_btn)
+        self._restore_button_sizes()
         # Read-only look while the material value is shown
         self.kf_val_lbl.setStyleSheet("" if on else f"color: {C_DIM};")
 
@@ -1773,11 +1818,39 @@ class CutSetupDialog(QDialog):
         self._restoring_sizes = True
         try:
             for b, mn, mx in self._fixed_btns:
-                if b.minimumSize() != mn or b.maximumSize() != mx:
-                    b.setMinimumSize(mn)
-                    b.setMaximumSize(mx)
+                try:
+                    if b.minimumSize() != mn or b.maximumSize() != mx:
+                        b.setMinimumSize(mn)
+                        b.setMaximumSize(mx)
+                    # A button that is not fixed-width (PLACE LEAD / FLIP SHAPE,
+                    # CANCEL / APPLY) is stretched by its layout. Putting its
+                    # limits back does not resize it until the layout runs, so
+                    # re-run the parent layout now, before the next repaint.
+                    if mn != mx:
+                        pw = b.parentWidget()
+                        lay = pw.layout() if pw is not None else None
+                        if lay is not None:
+                            lay.invalidate()
+                            lay.activate()
+                except RuntimeError:
+                    # Button already deleted while the dialog is closing.
+                    continue
         finally:
             self._restoring_sizes = False
+
+    def _schedule_button_size_restore(self) -> None:
+        """Restore button sizes once the current event (polish) has finished."""
+        if getattr(self, "_size_restore_pending", False):
+            return
+        self._size_restore_pending = True
+
+        def _run():
+            self._size_restore_pending = False
+            try:
+                self._restore_button_sizes()
+            except RuntimeError:
+                pass
+        QTimer.singleShot(0, _run)
 
     def _return_focus(self) -> None:
         pw = self.parentWidget()
