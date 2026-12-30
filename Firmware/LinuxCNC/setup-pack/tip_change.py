@@ -860,6 +860,37 @@ QDialog#arcrunner_tip_dialog QPushButton#arcrunner_tip_motion:focus {
     background-color: #FFB000;
     border: 3px solid #FFF1CC;
 }
+QDialog#arcrunner_tip_dialog QLabel#arcrunner_tip_next {
+    color: #00FF66;
+    background-color: #0b140d;
+    border: 2px solid #00FF66;
+    border-radius: 6px;
+    font-family: "IBM Plex Sans";
+    font-size: 18pt;
+    font-weight: 700;
+    padding: 8px 16px;
+}
+QDialog#arcrunner_tip_dialog QLabel#arcrunner_tip_park_status {
+    color: #0A0F0D;
+    background-color: #FFB000;
+    border: 2px solid #FFB000;
+    border-radius: 6px;
+    font-family: "IBM Plex Sans";
+    font-size: 16pt;
+    font-weight: 700;
+    padding: 8px 14px;
+}
+QDialog#arcrunner_tip_dialog QWidget#arcrunner_tip_record {
+    background: transparent;
+}
+QDialog#arcrunner_tip_dialog QPushButton#arcrunner_tip_choice[recommended="true"] {
+    border: 4px solid #FFB000;
+}
+QDialog#arcrunner_tip_dialog QPushButton#arcrunner_tip_choice[recommended="true"]:checked {
+    color: #050906;
+    background-color: #5cff8d;
+    border: 4px solid #FFB000;
+}
 QDialog#arcrunner_tip_dialog QPushButton#arcrunner_tip_motion:pressed {
     color: #0A0F0D;
     background-color: #CC8D00;
@@ -903,8 +934,12 @@ def compute_idle_cc_move(
     program_units=2,
     units_per_mm=1.0,
     max_offset=0.0,
+    feed=None,
 ):
-    """Compute safe-Z lift + XY rapid MDI commands for idle CHANGE TIP.
+    """Compute safe-Z lift + XY MDI commands for idle CHANGE TIP.
+
+    feed: XY feed in machine units per minute (the current jog speed). When
+    given and > 0 the XY move is G1 at that feed; otherwise it is G0.
 
     Parameters
     ----------
@@ -965,7 +1000,16 @@ def compute_idle_cc_move(
     disp_y = target_y * scale
 
     z_cmd = '{} G90 G53 G0 Z{:.{p}f}'.format(unit_code, disp_z, p=prec)
-    xy_cmd = '{} G90 G53 G0 X{:.{p}f} Y{:.{p}f}'.format(unit_code, disp_x, disp_y, p=prec)
+    try:
+        feed_m = float(feed) if feed is not None else 0.0
+    except Exception:
+        feed_m = 0.0
+    if feed_m > 0:
+        feed_prog = feed_m * scale
+        xy_cmd = '{} G90 G53 G1 X{:.{p}f} Y{:.{p}f} F{:.1f}'.format(
+            unit_code, disp_x, disp_y, feed_prog, p=prec)
+    else:
+        xy_cmd = '{} G90 G53 G0 X{:.{p}f} Y{:.{p}f}'.format(unit_code, disp_x, disp_y, p=prec)
 
     return {
         'ok': True,
@@ -1211,6 +1255,134 @@ def _finish_tip_dialog(dlg):
         pass
 
 
+# ------------------------------------------------ CP-63 parked tip-change info
+def _phase_short_name(phase):
+    if not phase:
+        return ''
+    return str(phase.get('short_label') or phase.get('label') or '').split(' (', 1)[0] \
+        if not phase.get('short_label') else str(phase.get('short_label'))
+
+
+def _install_info_lines(phase_name, set_id, amps_text=''):
+    """Lines describing the consumable set to install for the upcoming phase."""
+    cs = consumable_set_info(set_id) if set_id else None
+    if not cs:
+        return []
+    head = 'INSTALL: {}'.format(cs.get('name', set_id))
+    if phase_name:
+        head = 'NEXT: {}.  {}'.format(str(phase_name).upper(), head)
+    lines = [head]
+    for key in ('parts_line1', 'parts_line2'):
+        txt = str(cs.get(key) or '').strip()
+        if txt:
+            lines.append(txt)
+    if amps_text:
+        lines.append(str(amps_text))
+    return lines
+
+
+def _read_ini_max_velocity_per_min(ini_path):
+    """[TRAJ] MAX_LINEAR_VELOCITY (units/s) * 60 from an INI file, following #INCLUDE."""
+    try:
+        if not ini_path or not os.path.isfile(ini_path):
+            return None
+        files = [ini_path]
+        base = os.path.dirname(ini_path)
+        with open(ini_path, 'r', errors='replace') as fh:
+            for ln in fh:
+                s = ln.strip()
+                if s.upper().startswith('#INCLUDE') or s.upper().startswith('INCLUDE'):
+                    inc = s.split(None, 1)[1].strip() if len(s.split(None, 1)) > 1 else ''
+                    if inc:
+                        files.append(inc if os.path.isabs(inc) else os.path.join(base, inc))
+        traj_val = None
+        axis_val = None
+        for path in files:
+            if not os.path.isfile(path):
+                continue
+            section = ''
+            with open(path, 'r', errors='replace') as fh:
+                for ln in fh:
+                    s = ln.split('#', 1)[0].strip() if not ln.strip().upper().startswith('#INCLUDE') else ''
+                    if s.startswith('['):
+                        section = s.strip('[]').strip().upper()
+                        continue
+                    if '=' not in s:
+                        continue
+                    k, v = [p.strip() for p in s.split('=', 1)]
+                    try:
+                        if section == 'TRAJ' and k.upper() == 'MAX_LINEAR_VELOCITY':
+                            traj_val = float(v)
+                        elif section == 'AXIS_X' and k.upper() == 'MAX_VELOCITY' and axis_val is None:
+                            axis_val = float(v)
+                    except ValueError:
+                        pass
+        val = traj_val if traj_val is not None else axis_val
+        if val and val > 0:
+            return val * 60.0
+    except Exception:
+        pass
+    return None
+
+
+def _replace_cc_feed(cc_parm, feed):
+    """Return ccParm with its f value replaced (or appended) by feed."""
+    s = str(cc_parm or '').strip()
+    f_txt = 'f{:.3f}'.format(float(feed)).rstrip('0').rstrip('.')
+    if re.search(r'f\s*[-+]?[0-9.]+', s, re.IGNORECASE):
+        return re.sub(r'f\s*[-+]?[0-9.]+', f_txt, s, count=1, flags=re.IGNORECASE)
+    return (s + f_txt) if s else f_txt
+
+PARK_PANEL_QSS = '''
+QFrame#arcrunner_park_panel {
+    background-color: #0A0F0D;
+    border: 3px solid #00FF66;
+    border-radius: 8px;
+}
+QFrame#arcrunner_park_panel QLabel {
+    color: #5cff8d;
+    background: transparent;
+    font-family: "IBM Plex Sans";
+    font-size: 16pt;
+}
+QFrame#arcrunner_park_panel QLabel#arcrunner_park_title {
+    color: #00ff66;
+    font-family: "Oxanium";
+    font-size: 22pt;
+    font-weight: 700;
+}
+QFrame#arcrunner_park_panel QLabel#arcrunner_park_install {
+    color: #00FF66;
+    background-color: #0b140d;
+    border: 2px solid #00FF66;
+    border-radius: 6px;
+    font-family: "IBM Plex Sans";
+    font-size: 17pt;
+    font-weight: 700;
+    padding: 8px 16px;
+}
+QFrame#arcrunner_park_panel QLabel#arcrunner_park_steps {
+    color: #d8ffe4;
+    font-family: "IBM Plex Sans";
+    font-size: 17pt;
+    font-weight: 600;
+    padding: 4px 6px;
+}
+QFrame#arcrunner_park_panel QPushButton#arcrunner_park_close {
+    color: #5cff8d;
+    background-color: #0b140d;
+    border: 2px solid #5cff8d;
+    border-radius: 6px;
+    font-family: "IBM Plex Sans";
+    font-size: 13pt;
+    font-weight: 600;
+    min-width: 160px;
+    min-height: 48px;
+    padding: 4px 14px;
+}
+'''
+
+
 class TipChangeController:
     def __init__(self, handler, hal_mod, status_obj, linuxcnc_mod, action_obj):
         self.h = handler
@@ -1243,6 +1415,12 @@ class TipChangeController:
         self._orig_change_consumables = None
         self._idle_cc_moving = False
         self._idle_cc_target_text = ''
+        self._park_panel = None
+        self._transition_dialog_open = False
+        self._paused_panel_shown = False
+        self._idle_cc_arrived = False
+        self._idle_panel_active = False
+        self._idle_panel_dismissed = False
         self._baseline = self._load_baseline()
 
         # Per-set consumable wear tracking
@@ -1583,6 +1761,7 @@ class TipChangeController:
             program_units=prog_units,
             units_per_mm=float(getattr(self.h, 'unitsPerMm', 1.0) or 1.0),
             max_offset=float(self._pin('plasmac.max-offset', 0.0) or 0.0),
+            feed=self._idle_cc_feed(),
         )
         if not move.get('ok'):
             err = move.get('error', 'CHANGE TIP target out of soft limits')
@@ -1601,6 +1780,8 @@ class TipChangeController:
         )
         self._idle_cc_moving = True
         self._idle_cc_target_text = target_txt
+        self._idle_panel_dismissed = False
+        self._idle_cc_arrived = False
         btn = self._get_cc_button()
         if btn is not None:
             try:
@@ -1622,13 +1803,84 @@ class TipChangeController:
             return False
         return True
 
+    # ------------------------------------------------------ CP-63 jog-speed feed
+    def _current_jog_speed(self):
+        """Current jog speed in machine units per minute, or None if unreadable."""
+        val = None
+        try:
+            if hasattr(self.status, 'get_jograte'):
+                val = float(self.status.get_jograte())
+        except Exception:
+            val = None
+        if val is None or val <= 0:
+            try:
+                sl = getattr(self.h.w, 'jog_slider', None)
+                if sl is not None:
+                    val = float(sl.value())
+            except Exception:
+                val = None
+        if val is None or val <= 0:
+            return None
+        mx = _read_ini_max_velocity_per_min(os.environ.get('INI_FILE_NAME', ''))
+        if mx and val > mx:
+            val = mx
+        return val
+
+    def _apply_jog_feed_to_cc_parm(self):
+        """Put the current jog speed into h.ccParm (F value) before a stock consumable change.
+
+        Returns the previous ccParm so it can be restored, or None if nothing changed.
+        """
+        feed = self._current_jog_speed()
+        if feed is None:
+            return None
+        try:
+            old = getattr(self.h, 'ccParm', None)
+            self.h.ccParm = _replace_cc_feed(old or '', feed)
+            self._log('CHANGE TIP feed {:.0f} (current jog speed)'.format(feed))
+            return old if old is not None else ''
+        except Exception as e:
+            self._log('CHANGE TIP jog-speed feed error: {}'.format(e))
+            return None
+
+    def _restore_cc_parm(self, old):
+        if old is None:
+            return
+        try:
+            self.h.ccParm = old
+        except Exception:
+            pass
+
+    def _idle_cc_feed(self):
+        """Idle CHANGE TIP XY feed (machine units/min): jog speed, else the ccParm F value."""
+        feed = self._current_jog_speed()
+        if feed is not None:
+            return feed
+        try:
+            _x, _y, f = parse_cc_params(getattr(self.h, 'ccParm', ''))
+            return f if f and f > 0 else None
+        except Exception:
+            return None
+
+    def _stock_change_consumables(self, state):
+        """Call stock change_consumables; outbound moves use the current jog speed."""
+        if self._orig_change_consumables is None:
+            return None
+        if self._changing():
+            # Return move: stock plasmac keeps the speed latched when the change
+            # started, so nothing to change here.
+            return self._orig_change_consumables(state)
+        old = self._apply_jog_feed_to_cc_parm()
+        try:
+            return self._orig_change_consumables(state)
+        finally:
+            self._restore_cc_parm(old)
+
     def _change_consumables_wrapper(self, state):
         if not state:
             return None
         if self._paused() or self._changing():
-            if self._orig_change_consumables is not None:
-                return self._orig_change_consumables(state)
-            return None
+            return self._stock_change_consumables(state)
         if self._idle():
             return self._idle_change_tip()
         msg = 'CHANGE TIP unavailable while running — pause or wait for idle'
@@ -1641,6 +1893,7 @@ class TipChangeController:
             return
         if self._idle_cc_moving and self._idle() and not self._is_in_motion():
             self._idle_cc_moving = False
+            self._idle_cc_arrived = True
             if self._idle_cc_target_text:
                 self._status_msg('At CHANGE TIP position {} — swap tip when ready'.format(
                     self._idle_cc_target_text), 6000)
@@ -2502,15 +2755,30 @@ class TipChangeController:
 
         q_txt = prompt or (
             'The torch is back from the tip change.\n'
-            'Select the installed consumable set, then choose SAME TIP or NEW TIP:'
+            'Check the tip in the torch. If a recommended set is shown, it is already selected.\n'
+            'If you fitted a brand-new tip, press NEW TIP (RESET TOTALS).\n'
+            'If you refitted the same tip, press SAME TIP (KEEP TOTALS).'
         )
         q = QLabel(q_txt, dlg)
         q.setAlignment(Qt.AlignCenter)
         q.setWordWrap(True)
         lay.addWidget(q)
 
+        # CP-63: prominent reminder of which tip the next step needs.
+        if recommended_id in CONSUMABLE_SETS:
+            ph_name, info_sid, amps_txt = self._next_tip_info()
+            if info_sid != recommended_id:
+                ph_name, amps_txt = '', ''
+            lines = _install_info_lines(ph_name, recommended_id, amps_txt)
+            if lines:
+                nxt = QLabel('\n'.join(lines), dlg)
+                nxt.setObjectName('arcrunner_tip_next')
+                nxt.setAlignment(Qt.AlignCenter)
+                lay.insertWidget(1, nxt)
+
         current_id = self.installed_set()
         selected = {'set_id': None}
+        choice_buttons = {}
         group = QButtonGroup(dlg)
         group.setExclusive(True)
 
@@ -2538,6 +2806,9 @@ class TipChangeController:
                     _sync_action_buttons()
             b.toggled.connect(_toggled)
             lay.addWidget(b)
+            choice_buttons[sid] = b
+            if sid == recommended_id:
+                b.setProperty('recommended', True)
 
         head_lbl, stats_lbl = self._add_wear_and_stats(lay, dlg, set_id=current_id or None)
 
@@ -2585,6 +2856,9 @@ class TipChangeController:
                 lines = self.totals_lines(set_id=sid)
                 stats_lbl.setText('\n'.join('{:<15}{:>12}'.format(n, v) for n, v in lines))
 
+        # CP-63: preselect the recommended set so only NEW TIP / SAME TIP is needed.
+        if recommended_id in choice_buttons:
+            choice_buttons[recommended_id].setChecked(True)
         _sync_action_buttons()
         b_keep.setDefault(True)
 
@@ -2639,6 +2913,7 @@ class TipChangeController:
 
         installed = self.installed_set()
         self._add_mismatch_or_match_banner(lay, dlg, to_phase['set_id'], installed)
+        banner = lay.itemAt(lay.count() - 1).widget()
 
         loc = self._cc_location_text()
         if needs_tip:
@@ -2673,6 +2948,7 @@ class TipChangeController:
                 result['value'] = 'change_tip'
                 dlg.accept()
             b_cc.clicked.connect(_cc)
+            b_cc._ar_connected = True
             row1.addWidget(b_cc)
 
             b_rec = QPushButton('TIP ALREADY\nCHANGED', dlg)
@@ -2721,13 +2997,50 @@ class TipChangeController:
             timer.timeout.connect(lambda: b_cc.setEnabled(self._can_change_consumables()))
             timer.start(200)
 
+        park_timer = None
+        if b_cc is not None:
+            bh = {'w': banner}
+            hide_list = [intro, setup_lbl, banner, note]
+            def _refresh_banner():
+                old_b = bh['w']
+                idx = lay.indexOf(old_b)
+                lay.removeWidget(old_b)
+                old_b.hide()
+                old_b.setParent(None)
+                old_b.deleteLater()
+                self._add_mismatch_or_match_banner(lay, dlg, to_phase['set_id'], self.installed_set())
+                nb = lay.itemAt(lay.count() - 1).widget()
+                lay.removeWidget(nb)
+                lay.insertWidget(idx, nb)
+                bh['w'] = nb
+                if old_b in hide_list:
+                    hide_list[hide_list.index(old_b)] = nb
+            park_timer = self._setup_transition_park(dlg, lay, tr, {
+                'b_cc': b_cc, 'b_rec': b_rec, 'b_cont': b_cont,
+                'hide_in_record': hide_list,
+                'refresh_banner': _refresh_banner,
+            })
+            if timer is not None:
+                timer.stop()
+
         self._dialog_open = True
         try:
             self._exec_dialog(dlg)
         finally:
             if timer is not None:
                 timer.stop()
+            if park_timer is not None:
+                park_timer.stop()
             self._dialog_open = False
+            self._transition_dialog_open = False
+            st = getattr(dlg, '_ar_park_state', None)
+            if st is not None and st.get('recorded'):
+                # The installed tip was already recorded inside this window.
+                self._cc_prompt_pending = False
+            if st is not None and self._changing() and not self._park_panel_visible():
+                # Window closed while the torch is still parked: keep instructions up.
+                self._paused_panel_shown = True
+                self._show_park_panel('paused')
         return result['value']
 
     def _show_transition_dialog(self, tr):
@@ -2757,7 +3070,9 @@ class TipChangeController:
                 picked, action = self._ask_after_tip_change(
                     recommended_id=to_phase['set_id'],
                     title='INSTALLED CONSUMABLES',
-                    prompt='Select the consumable set now in the torch, then choose SAME TIP or NEW TIP:',
+                    prompt=('Check the tip in the torch. The recommended set is already selected.\n'
+                            'If you fitted a brand-new tip, press NEW TIP (RESET TOTALS).\n'
+                            'If you refitted the same tip, press SAME TIP (KEEP TOTALS).'),
                 )
                 if picked in CONSUMABLE_SETS:
                     self.set_installed_set(picked, 'phase transition')
@@ -3020,6 +3335,495 @@ class TipChangeController:
                 self._show_transition_dialog(tr)
                 return
 
+    # ------------------------------------- CP-63 transition dialog stays open
+    def _setup_transition_park(self, dlg, lay, tr, widgets):
+        """Add the parked-state status line and in-window tip recording to a transition dialog."""
+        from PyQt5.QtCore import Qt, QTimer
+        from PyQt5.QtWidgets import (QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout,
+                                     QButtonGroup)
+        to_phase = tr['to_phase']
+        st = {'started': False, 'seen_changing': False, 'record': False, 'recorded': False,
+              'selected': None, 'placed': False}
+        self._transition_dialog_open = True
+
+        status = QLabel('', dlg)
+        status.setObjectName('arcrunner_tip_park_status')
+        status.setAlignment(Qt.AlignCenter)
+        status.setWordWrap(True)
+        status.hide()
+        # Put the status line just above the button rows.
+        idx = lay.count() - 2 if lay.count() >= 2 else lay.count()
+        lay.insertWidget(max(0, idx), status)
+
+        rec = QWidget(dlg)
+        rec.setObjectName('arcrunner_tip_record')
+        rl = QVBoxLayout(rec)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(6)
+        inst_lines = _install_info_lines(_phase_short_name(to_phase), to_phase.get('set_id'),
+                                         self._phase_amps_text(to_phase))
+        inst = QLabel('\n'.join(inst_lines), rec)
+        inst.setObjectName('arcrunner_tip_next')
+        inst.setAlignment(Qt.AlignCenter)
+        rl.addWidget(inst)
+        head = QLabel('Check the tip in the torch. The recommended set is already selected.\n'
+                      'If you fitted a brand-new tip, press NEW TIP (RESET TOTALS).\n'
+                      'If you refitted the same tip, press SAME TIP (KEEP TOTALS).', rec)
+        head.setAlignment(Qt.AlignCenter)
+        rl.addWidget(head)
+        group = QButtonGroup(rec)
+        group.setExclusive(True)
+        set_buttons = {}
+        rec_id = to_phase.get('set_id')
+        for sid in CONSUMABLE_SET_ORDER:
+            cs = CONSUMABLE_SETS[sid]
+            b = QPushButton('', rec)
+            b.setObjectName('arcrunner_tip_choice')
+            b.setCheckable(True)
+            b.setAutoDefault(False)
+            b.setDefault(False)
+            b.setFocusPolicy(Qt.NoFocus)
+            group.addButton(b)
+            def _tog(checked, v=sid):
+                if checked:
+                    st['selected'] = v
+                    _sync()
+            b.toggled.connect(_tog)
+            rl.addWidget(b)
+            set_buttons[sid] = b
+        row = QHBoxLayout()
+        row.addStretch(1)
+        b_cancel = QPushButton('KEEP PREVIOUS\nTIP RECORD', rec)
+        b_new = QPushButton('NEW TIP\n(RESET TOTALS)', rec)
+        b_same = QPushButton('SAME TIP\n(KEEP TOTALS)', rec)
+        for b in (b_cancel, b_new, b_same):
+            b.setAutoDefault(False)
+            b.setDefault(False)
+        row.addWidget(b_cancel)
+        row.addWidget(b_new)
+        row.addWidget(b_same)
+        row.addStretch(1)
+        rl.addLayout(row)
+        rec.hide()
+        lay.insertWidget(max(0, idx + 1), rec)
+
+        b_cc = widgets['b_cc']
+        b_rec = widgets['b_rec']
+        b_cont = widgets['b_cont']
+        cc_label = b_cc.text()
+
+        def _sync():
+            has = st['selected'] in CONSUMABLE_SETS
+            b_new.setEnabled(has)
+            b_same.setEnabled(has)
+
+        def _fill_set_buttons():
+            current = self.installed_set()
+            for sid, b in set_buttons.items():
+                cs = CONSUMABLE_SETS[sid]
+                tags = []
+                if sid == rec_id:
+                    tags.append('RECOMMENDED')
+                if sid == current:
+                    tags.append('PREVIOUS')
+                tag_str = '   [{}]'.format(' / '.join(tags)) if tags else ''
+                b.setText('{}{}   ({})\n{}\n{}'.format(
+                    cs['name'], tag_str, self._set_usage_summary(sid),
+                    cs['parts_line1'], cs['parts_line2']))
+                b.setProperty('recommended', sid == rec_id)
+                b.style().unpolish(b)
+                b.style().polish(b)
+
+        def _set_nonmodal(on):
+            try:
+                dlg.setModal(not on)
+                dlg.setWindowModality(Qt.NonModal if on else Qt.ApplicationModal)
+                dlg.setAttribute(Qt.WA_ShowWithoutActivating, bool(on))
+            except Exception:
+                pass
+
+        def _enter_record():
+            st['record'] = True
+            _fill_set_buttons()
+            for w in widgets['hide_in_record']:
+                w.hide()
+            b_cc.hide()
+            b_rec.hide()
+            b_cont.setEnabled(False)
+            status.setText('TORCH BACK. Pick the installed tip, then NEW TIP or SAME TIP.')
+            status.show()
+            rec.show()
+            if rec_id in set_buttons:
+                set_buttons[rec_id].setChecked(True)
+            _sync()
+            _fit_tip_dialog_buttons(dlg)
+            dlg.adjustSize()
+            self._place_left(dlg)
+            self._log('Torch returned from CHANGE TIP; recording installed tip in the transition window')
+
+        def _leave_record():
+            st['record'] = False
+            rec.hide()
+            for w in widgets['hide_in_record']:
+                w.show()
+            b_cc.show()
+            b_rec.show()
+            to_name = _phase_short_name(to_phase).upper()
+            status.setText('Tip recorded. Check the setup above, then press CONTINUE TO {}\n'
+                           'to carry on, or STAY PAUSED to keep the machine paused.'.format(to_name))
+            status.show()
+            _set_nonmodal(False)
+            try:
+                widgets['refresh_banner']()
+            except Exception:
+                pass
+            _fit_tip_dialog_buttons(dlg)
+            dlg.adjustSize()
+            self._place_left(dlg)
+
+        def _record(action):
+            sid = st['selected']
+            if sid in CONSUMABLE_SETS:
+                self.set_installed_set(sid, 'CHANGE TIP')
+                if action == 'reset':
+                    self.reset_consumables('CHANGE TIP', set_id=sid)
+            st['recorded'] = True
+            self._transition_return_pending = None
+            _leave_record()
+
+        def _skip(_checked=False):
+            self._transition_return_pending = None
+            _leave_record()
+        b_new.clicked.connect(lambda _c=False: _record('reset'))
+        b_same.clicked.connect(lambda _c=False: _record('keep'))
+        b_cancel.clicked.connect(_skip)
+        _sync()
+
+        def _cc_clicked(_checked=False):
+            if st['record']:
+                return
+            if self._changing():
+                # Parked: same as pressing the main-screen CHANGE TIP again -> return.
+                if self._is_in_motion():
+                    return
+                self._log('RETURN TORCH pressed in the phase-transition window')
+                try:
+                    self.h.change_consumables(1)
+                except Exception as e:
+                    self._log('RETURN TORCH error: {}'.format(e))
+                return
+            if not self._can_change_consumables():
+                return
+            self._transition_return_pending = tr
+            st['started'] = True
+            self._log('Operator requested CHANGE TIP from phase-transition pause (window stays open)')
+            try:
+                self.h.change_consumables(1)
+            except Exception as e:
+                self._transition_return_pending = None
+                st['started'] = False
+                self._log('CHANGE TIP error: {}'.format(e))
+                return
+            _set_nonmodal(True)
+            self._hide_park_panel()
+        try:
+            b_cc.clicked.disconnect()
+        except Exception:
+            pass
+        b_cc.clicked.connect(_cc_clicked)
+
+        def _poll():
+            try:
+                if not dlg.isVisible():
+                    return
+            except RuntimeError:
+                return
+            changing = self._changing()
+            if changing:
+                if not st['seen_changing']:
+                    st['seen_changing'] = True
+                    self._transition_return_pending = tr
+                    _set_nonmodal(True)
+                    self._hide_park_panel()
+                    if not st['placed']:
+                        st['placed'] = True
+                        self._place_left(dlg)
+                moving = self._is_in_motion()
+                returning = False
+                try:
+                    returning = not bool(self._pin('plasmac.consumable-change', 0))
+                except Exception:
+                    pass
+                if moving and returning:
+                    status.setText('RETURNING TORCH — wait until the torch stops.')
+                elif moving:
+                    status.setText('MOVING TORCH TO TIP CHANGE POSITION — wait until it stops.')
+                else:
+                    status.setText('TORCH PARKED: swap tip, then press RETURN TORCH.\n'
+                                   'You can jog the torch if needed. The main-screen CHANGE TIP button also returns it.')
+                status.show()
+                if b_cc.text() != 'RETURN TORCH\n(MOVES TORCH BACK)':
+                    b_cc.setText('RETURN TORCH\n(MOVES TORCH BACK)')
+                    _fit_tip_dialog_buttons(dlg)
+                    dlg.adjustSize()
+                    self._place_left(dlg)
+                b_cc.setEnabled((not moving) and bool(returning is False))
+                b_rec.setEnabled(False)
+                b_cont.setEnabled(False)
+                self._status_msg('TORCH PARKED: swap tip, then press RETURN TORCH (or the main CHANGE TIP button).', 5000)
+                return
+            if st['seen_changing']:
+                st['seen_changing'] = False
+                st['started'] = False
+                b_cc.setText(cc_label)
+                b_rec.setEnabled(True)
+                if not self._paused():
+                    # Stopped / aborted while parked: nothing to record here.
+                    self._transition_return_pending = None
+                    dlg.reject()
+                    return
+                _enter_record()
+                return
+            if st['record']:
+                b_cont.setEnabled(False)
+                return
+            if b_cc.text() != cc_label:
+                b_cc.setText(cc_label)
+            b_cc.setEnabled(self._can_change_consumables())
+            b_cont.setEnabled(True)
+
+        timer = QTimer(dlg)
+        timer.timeout.connect(_poll)
+        timer.start(150)
+        dlg._ar_park_timer = timer
+        dlg._ar_park_state = st
+        return timer
+
+    # ------------------------------------------------- CP-63 parked instructions
+    def _phase_amps_text(self, phase):
+        try:
+            amps_val = phase.get('amps') if phase else None
+            if phase and phase.get('kind') == 'cut' and not _positive_amps(amps_val):
+                amps_val = self._reminder_cut_amps()
+            if not _positive_amps(amps_val):
+                return ''
+            return plasma_amps_reminder_text(amps_val, _machine_name())
+        except Exception:
+            return ''
+
+    def _next_tip_info(self):
+        """(phase_name, set_id, amps_text) for the tip the operator should install now.
+
+        Uses the pending/current phase transition when there is one. Otherwise,
+        while paused, the phase the program is in; while idle, the loaded
+        program's first phase (or the selected material's cutting set).
+        Returns ('', '', '') when it cannot be worked out.
+        """
+        tr = self._transition_return_pending or self._current_transition
+        if tr and tr.get('to_phase'):
+            ph = tr['to_phase']
+            return _phase_short_name(ph), ph.get('set_id', ''), self._phase_amps_text(ph)
+        try:
+            info = self._active_program_info
+            if info is None and self._loaded_program_path():
+                info = self._current_program_info()
+            if self._idle():
+                if info and info.get('initial_phase'):
+                    ph = info['initial_phase']
+                    return _phase_short_name(ph), ph.get('set_id', ''), self._phase_amps_text(ph)
+                name = self._selected_material_name()
+                if name:
+                    sid = required_cutting_set(name, cut_amps=self._selected_cut_amps())
+                    amps = self._reminder_cut_amps()
+                    return 'Cutting', sid, (plasma_amps_reminder_text(amps, _machine_name()) if _positive_amps(amps) else '')
+                return '', '', ''
+            if self._paused() and info and info.get('phases'):
+                st = self.status.stat
+                st.poll()
+                line = int(getattr(st, 'motion_line', 0) or 0) or int(getattr(st, 'current_line', 0) or 0)
+                phases = info['phases']
+                cur = None
+                for ph in phases:
+                    if line and int(ph.get('first_line', 0)) <= line:
+                        cur = ph
+                if cur is None and line == 0:
+                    cur = phases[0]
+                if cur is not None:
+                    return _phase_short_name(cur), cur.get('set_id', ''), self._phase_amps_text(cur)
+        except Exception as e:
+            self._log('next tip info error: {}'.format(e))
+        return '', '', ''
+
+    def _park_panel_texts(self, mode):
+        """(title, steps list, status message) for the parked panel."""
+        if mode == 'idle':
+            title = 'TORCH AT TIP CHANGE POSITION'
+            steps = [
+                '1.  Swap the tip (you can jog the torch if needed).',
+                '2.  The torch stays here — there is no automatic return.',
+                '     Jog it away when you are done.',
+                '3.  Record the installed tip at the next CYCLE START prompt.',
+            ]
+            status = 'CHANGE TIP: swap the tip. No automatic return. Record the tip at the next CYCLE START.'
+        else:
+            title = 'TORCH PARKED FOR TIP CHANGE'
+            steps = [
+                '1.  Swap the tip (you can jog the torch if needed).',
+                '2.  Press the amber CHANGE TIP button to return the torch.',
+                '3.  Pick the installed tip (NEW TIP or SAME TIP).',
+                '4.  To carry on with the job, press CYCLE RESUME.',
+            ]
+            status = 'TORCH PARKED: swap the tip, then press the amber CHANGE TIP button to return the torch.'
+        return title, steps, status
+
+    def _build_park_panel(self):
+        from PyQt5.QtCore import Qt
+        from PyQt5.QtWidgets import QFrame, QLabel, QVBoxLayout, QPushButton, QHBoxLayout
+        parent = getattr(self.h, 'w', None)
+        pnl = QFrame(parent, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint
+                     | Qt.WindowDoesNotAcceptFocus)
+        pnl.setObjectName('arcrunner_park_panel')
+        pnl.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        pnl.setAttribute(Qt.WA_StyledBackground, True)
+        pnl.setFocusPolicy(Qt.NoFocus)
+        pnl.setStyleSheet(PARK_PANEL_QSS)
+        lay = QVBoxLayout(pnl)
+        lay.setContentsMargins(26, 18, 26, 18)
+        lay.setSpacing(8)
+        t = QLabel('', pnl)
+        t.setObjectName('arcrunner_park_title')
+        t.setAlignment(Qt.AlignCenter)
+        lay.addWidget(t)
+        inst = QLabel('', pnl)
+        inst.setObjectName('arcrunner_park_install')
+        inst.setAlignment(Qt.AlignCenter)
+        lay.addWidget(inst)
+        steps = QLabel('', pnl)
+        steps.setObjectName('arcrunner_park_steps')
+        steps.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        lay.addWidget(steps)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        b = QPushButton('CLOSE', pnl)
+        b.setObjectName('arcrunner_park_close')
+        b.setFocusPolicy(Qt.NoFocus)
+        b.setAutoDefault(False)
+        def _close(_checked=False):
+            self._idle_panel_dismissed = True
+            self._hide_park_panel()
+        b.clicked.connect(_close)
+        row.addWidget(b)
+        row.addStretch(1)
+        lay.addLayout(row)
+        pnl._ar_title = t
+        pnl._ar_install = inst
+        pnl._ar_steps = steps
+        pnl._ar_close = b
+        return pnl
+
+    def _place_left(self, wdg, width_limit=930):
+        """Place a window centred in the preview area (left part of the 1920x1080 screen)."""
+        try:
+            wdg.adjustSize()
+        except Exception:
+            pass
+        gx, gy, gw, gh = 0, 0, 1920, 1080
+        parent = getattr(self.h, 'w', None)
+        try:
+            if parent is not None:
+                pg = parent.frameGeometry()
+                if pg.width() >= 640 and pg.height() >= 480:
+                    gx, gy, gw, gh = pg.x(), pg.y(), pg.width(), pg.height()
+        except Exception:
+            pass
+        area_w = min(width_limit, gw)
+        x = gx + max(4, (area_w - wdg.width()) // 2)
+        y = gy + max(4, (gh - wdg.height()) // 2)
+        try:
+            wdg.move(int(x), int(y))
+        except Exception:
+            pass
+
+    def _show_park_panel(self, mode):
+        try:
+            pnl = getattr(self, '_park_panel', None)
+            if pnl is None:
+                pnl = self._build_park_panel()
+                self._park_panel = pnl
+            title, steps, status = self._park_panel_texts(mode)
+            pnl._ar_title.setText(title)
+            pnl._ar_steps.setText('\n'.join(steps))
+            ph_name, sid, amps = self._next_tip_info()
+            lines = _install_info_lines(ph_name, sid, amps)
+            pnl._ar_install.setText('\n'.join(lines))
+            pnl._ar_install.setVisible(bool(lines))
+            pnl._ar_close.setVisible(mode == 'idle')
+            pnl._ar_mode = mode
+            self._place_left(pnl)
+            pnl.show()
+            pnl.raise_()
+            self._status_msg(status, 15000)
+            self._park_status_text = status
+            self._park_status_mono = time.monotonic()
+        except Exception as e:
+            self._log('parked panel error: {}'.format(e))
+
+    def _hide_park_panel(self):
+        pnl = getattr(self, '_park_panel', None)
+        if pnl is not None:
+            try:
+                pnl.hide()
+            except Exception:
+                pass
+
+    def _park_panel_visible(self):
+        pnl = getattr(self, '_park_panel', None)
+        try:
+            return pnl is not None and pnl.isVisible()
+        except Exception:
+            return False
+
+    def _update_park_panel(self):
+        """Show/hide the parked-torch instruction panel (main-button CHANGE TIP only)."""
+        changing = self._changing()
+        if changing:
+            self._idle_panel_active = False
+            if self._transition_dialog_open:
+                self._hide_park_panel()
+                return
+            if not self._park_panel_visible() or getattr(self._park_panel, '_ar_mode', '') != 'paused':
+                if not getattr(self, '_paused_panel_shown', False):
+                    self._paused_panel_shown = True
+                    self._show_park_panel('paused')
+            self._refresh_park_status()
+            return
+        if getattr(self, '_paused_panel_shown', False):
+            self._paused_panel_shown = False
+            if self._park_panel_visible() and getattr(self._park_panel, '_ar_mode', '') == 'paused':
+                self._hide_park_panel()
+
+        # Idle CHANGE TIP: panel from arrival until CLOSE, a job starts, or the machine is off.
+        if self._idle_cc_moving:
+            return
+        if getattr(self, '_idle_cc_arrived', False):
+            self._idle_cc_arrived = False
+            if self._idle() and not self._idle_panel_dismissed:
+                self._idle_panel_active = True
+                self._show_park_panel('idle')
+        if getattr(self, '_idle_panel_active', False):
+            if (not self._idle()) or (not self._is_machine_on()) or self._dialog_open:
+                self._idle_panel_active = False
+                if self._park_panel_visible() and getattr(self._park_panel, '_ar_mode', '') == 'idle':
+                    self._hide_park_panel()
+            else:
+                self._refresh_park_status()
+
+    def _refresh_park_status(self):
+        txt = getattr(self, '_park_status_text', '')
+        if txt and time.monotonic() - getattr(self, '_park_status_mono', 0) > 10.0:
+            self._status_msg(txt, 15000)
+            self._park_status_mono = time.monotonic()
+
     # ------------------------------------------------------------- periodic
     def tick(self):
         if not self._hooks_done:
@@ -3102,6 +3906,11 @@ class TipChangeController:
         except Exception:
             pass
 
+        try:
+            self._update_park_panel()
+        except Exception as e:
+            self._log('parked panel tick error: {}'.format(e))
+
     def _after_tip_change(self):
         resume_after = self._resume_held and self._paused()
         self._resume_held = False
@@ -3109,6 +3918,8 @@ class TipChangeController:
         self._transition_return_pending = None
 
         rec_id = pending_tr['to_phase']['set_id'] if pending_tr else None
+        if not rec_id:
+            rec_id = self._next_tip_info()[1] or None
         picked_set, choice = self._ask_after_tip_change(recommended_id=rec_id)
         if picked_set in CONSUMABLE_SETS:
             self.set_installed_set(picked_set, 'CHANGE TIP')
