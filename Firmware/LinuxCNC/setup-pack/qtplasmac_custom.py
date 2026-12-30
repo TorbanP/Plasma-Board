@@ -937,3 +937,24 @@ except Exception as _ar_fs_err:
     except Exception:
         pass
 # ---- end ArcRunner FRAME SPEED ----
+
+# ---- ArcRunner preview cut-parameter readout (param_overlay.py) ----
+# Replaces the stock white abbreviation column (FR / PH / PD / CH / KW) in the
+# top-left of the preview with one green row of full words and units, e.g.
+# "Feed Rate 6325 mm/min    Pierce Height 3.80 mm    ...". Wraps to a second
+# row if the preview is too narrow. Stock files are not modified.
+try:
+    import os as _ar_cpo_os
+    import sys as _ar_cpo_sys
+    _ar_cpo_dir = getattr(self.PATHS, 'CONFIGPATH', '') or _ar_cpo_os.getcwd()
+    if _ar_cpo_dir and _ar_cpo_dir not in _ar_cpo_sys.path:
+        _ar_cpo_sys.path.insert(0, _ar_cpo_dir)
+    import param_overlay as _ar_cpo_mod
+    self.arcrunnerParamOverlay = _ar_cpo_mod.ParamOverlayController(self, STATUS)
+except Exception as _ar_cpo_err:
+    self.arcrunnerParamOverlay = None
+    try:
+        STATUS.emit('update-machine-log', 'Cut parameter readout init error: {}'.format(_ar_cpo_err), 'TIME')
+    except Exception:
+        pass
+# ---- end ArcRunner preview cut-parameter readout ----

@@ -483,6 +483,13 @@ fi
 cp -f "$PACK_DIR/preview_overlay.py" "$CFG/preview_overlay.py"
 echo "Preview overlay -> $CFG/preview_overlay.py"
 
+# param_overlay.py: plain-language green cut-parameter row on the preview (imported by qtplasmac_custom.py).
+if [ -f "$CFG/param_overlay.py" ] && ! cmp -s "$PACK_DIR/param_overlay.py" "$CFG/param_overlay.py"; then
+    backup "$CFG/param_overlay.py"
+fi
+cp -f "$PACK_DIR/param_overlay.py" "$CFG/param_overlay.py"
+echo "Preview cut-parameter readout -> $CFG/param_overlay.py"
+
 # Sample arcrunner_fixtures.gc: copy only if no fixtures file exists yet.
 FIXTURES_DIR="$HOME/linuxcnc/nc_files/G-Code"
 FIXTURES_DST="$FIXTURES_DIR/arcrunner_fixtures.gc"
