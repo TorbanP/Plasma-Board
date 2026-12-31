@@ -154,6 +154,16 @@ class CutCanvasWidget(QWidget):
         self._fit_cx = 0.0
         self._fit_cy = 0.0
         self._mid_drag: Optional[QPointF] = None
+        # Press-and-drag pan (one finger or left mouse button), like the MAIN preview.
+        # A press that stays within the drag threshold is a tap (PLACE LEAD / FLIP SHAPE)
+        # and acts on release; once the threshold is crossed it is a pan and never taps.
+        self._press_pos: Optional[QPointF] = None   # where the left press / finger went down
+        self._drag_last: Optional[QPointF] = None    # last position while panning
+        self._drag_panning = False
+        self._drag_from_touch = False
+        self._touch_active = False                  # a touch sequence we handle directly
+        self._touch_done_at = -1e9                  # time.monotonic() of the last touch end
+        self._pinch_active = False
         self.setMouseTracking(True)
         self.setAttribute(Qt.WA_AcceptTouchEvents, True)
         self.grabGesture(Qt.PinchGesture)
@@ -314,12 +324,147 @@ class CutCanvasWidget(QWidget):
         self.zoom_at(self.ZOOM_STEP ** steps, QPointF(pos))
         event.accept()
 
+    # -- press / drag / tap ---------------------------------------------------
+    def drag_threshold(self) -> float:
+        """Movement (px) before a press becomes a pan instead of a tap."""
+        return float(max(10, QApplication.startDragDistance()))
+
+    def _drag_begin(self, pos: QPointF, from_touch: bool) -> None:
+        self._press_pos = QPointF(pos)
+        self._drag_last = QPointF(pos)
+        self._drag_panning = False
+        self._drag_from_touch = from_touch
+
+    def _drag_move(self, pos: QPointF) -> None:
+        if self._press_pos is None:
+            return
+        pos = QPointF(pos)
+        if not self._drag_panning:
+            dx = pos.x() - self._press_pos.x()
+            dy = pos.y() - self._press_pos.y()
+            if math.hypot(dx, dy) < self.drag_threshold():
+                return
+            self._drag_panning = True
+            self._hover_id = None
+            # Catch up from the press point so the drawing stays under the finger.
+            self._pan_by_drag(pos.x() - self._press_pos.x(), pos.y() - self._press_pos.y())
+        else:
+            self._pan_by_drag(pos.x() - self._drag_last.x(), pos.y() - self._drag_last.y())
+        self._drag_last = pos
+        self.setCursor(Qt.ClosedHandCursor)
+        self.update()
+
+    def _pan_by_drag(self, dx: float, dy: float) -> None:
+        """Move the drawing with the finger/mouse: 1 screen px of drag = 1 px of drawing."""
+        if not self._result or not self._result.contours:
+            return
+        self._compute_transform()
+        if self._view_scale is None:
+            return  # whole job already visible at FIT: nothing to move
+        self._view_cx -= dx / self._scale
+        self._view_cy += dy / self._scale
+
+    def _drag_end(self, pos: QPointF) -> None:
+        press = self._press_pos
+        panned = self._drag_panning
+        self._drag_cancel()
+        if press is None or panned:
+            return
+        # Released within the threshold: a tap, at the point where it went down.
+        self._tap(press)
+
+    def _drag_cancel(self) -> None:
+        self._press_pos = None
+        self._drag_last = None
+        self._drag_panning = False
+        self._drag_from_touch = False
+        self.setCursor(Qt.CrossCursor if self._mode == "place" else Qt.ArrowCursor)
+        self.update()
+
+    def _tap(self, pos: QPointF) -> None:
+        """A tap on the preview: PLACE LEAD or FLIP SHAPE, depending on the mode."""
+        if self._on_dimple(pos):
+            # Dimple markers are fixed: no flip and no lead placement.
+            return
+        if self._mode == "place":
+            hit = self._place_hit(pos)
+            if hit is not None and self._on_place:
+                self._on_place(hit[0], hit[1])
+            return
+        hid = self._hit_test(pos)
+        if hid is not None and self._on_flip:
+            self._on_flip(hid)
+
+    def _touch_points(self, ev):
+        try:
+            return list(ev.touchPoints())
+        except Exception:
+            return []
+
+    def _handle_touch(self, ev) -> bool:
+        t = ev.type()
+        pts = self._touch_points(ev)
+        active = [p for p in pts if p.state() != Qt.TouchPointReleased]
+        if t == QEvent.TouchCancel:
+            self._touch_active = False
+            self._touch_done_at = time.monotonic()
+            self._drag_cancel()
+            return True
+        if self._pinch_active or len(active) >= 2 or len(pts) >= 2:
+            # Two or more fingers: pinch zoom (gesture) owns the preview; never tap.
+            self._drag_cancel()
+            if t == QEvent.TouchEnd or not active:
+                self._touch_active = False
+                self._touch_done_at = time.monotonic()
+            else:
+                self._touch_active = True
+            return True
+        if t == QEvent.TouchBegin:
+            if not pts:
+                return False
+            self._touch_active = True
+            if self._press_pos is not None and not self._drag_from_touch:
+                # A mouse press made from this same touch arrived first: drop it.
+                self._press_pos = None
+                self._drag_panning = False
+            self._drag_begin(pts[0].pos(), True)
+            return True
+        if not self._touch_active:
+            return False
+        if t == QEvent.TouchUpdate:
+            if pts and self._press_pos is not None:
+                self._drag_move(pts[0].pos())
+            return True
+        if t == QEvent.TouchEnd:
+            self._touch_active = False
+            self._touch_done_at = time.monotonic()
+            if self._press_pos is not None:
+                if pts and not self._drag_panning:
+                    self._drag_move(pts[0].pos())
+                self._drag_end(pts[0].pos() if pts else self._press_pos)
+            return True
+        return False
+
+    def _ignore_mouse_from_touch(self, ev) -> bool:
+        """True for mouse events Qt made from a touch we already handled ourselves."""
+        # Any mouse event while a touch we handle is down, or just after it lifted
+        # (covers mouse events Qt or the system makes from that touch).
+        return self._touch_active or (time.monotonic() - self._touch_done_at) < 0.25
+
     def event(self, ev):
+        if ev.type() in (QEvent.TouchBegin, QEvent.TouchUpdate, QEvent.TouchEnd, QEvent.TouchCancel):
+            if self._handle_touch(ev):
+                ev.accept()
+                return True
         if ev.type() == QEvent.Gesture:
             g = ev.gesture(Qt.PinchGesture)
             if g is not None:
                 if g.state() == Qt.GestureStarted:
                     self._pinch_last = 1.0
+                    self._pinch_active = True
+                    self._drag_cancel()
+                if g.state() in (Qt.GestureFinished, Qt.GestureCanceled):
+                    self._pinch_active = False
                 total = g.totalScaleFactor()
                 if total > 0 and self._pinch_last > 0:
                     c = g.centerPoint()
@@ -362,6 +507,11 @@ class CutCanvasWidget(QWidget):
         return None
 
     def mouseMoveEvent(self, event):
+        if self._ignore_mouse_from_touch(event):
+            return
+        if self._press_pos is not None and not self._drag_from_touch and (event.buttons() & Qt.LeftButton):
+            self._drag_move(QPointF(event.localPos()))
+            return
         if self._mid_drag is not None and (event.buttons() & Qt.MiddleButton):
             pos = QPointF(event.localPos())
             dx = pos.x() - self._mid_drag.x()
@@ -396,6 +546,11 @@ class CutCanvasWidget(QWidget):
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MiddleButton:
             self._mid_drag = None
+        if event.button() == Qt.LeftButton and not self._ignore_mouse_from_touch(event):
+            if self._press_pos is not None and not self._drag_from_touch:
+                if not self._drag_panning:
+                    self._drag_move(QPointF(event.localPos()))
+                self._drag_end(QPointF(event.localPos()))
         super().mouseReleaseEvent(event)
 
     def _on_dimple(self, pos: QPointF) -> bool:
@@ -415,17 +570,10 @@ class CutCanvasWidget(QWidget):
             return
         if event.button() != Qt.LeftButton:
             return
-        if self._on_dimple(event.localPos()):
-            # Dimple markers are fixed: no flip and no lead placement.
+        if self._ignore_mouse_from_touch(event):
             return
-        if self._mode == "place":
-            hit = self._place_hit(event.localPos())
-            if hit is not None and self._on_place:
-                self._on_place(hit[0], hit[1])
-            return
-        hid = self._hit_test(event.localPos())
-        if hid is not None and self._on_flip:
-            self._on_flip(hid)
+        # Only remember the press; tap or pan is decided by the movement that follows.
+        self._drag_begin(QPointF(event.localPos()), False)
 
     def _exaggerated_offset(self, pts: List[kc.Point], cut_type: str) -> List[kc.Point]:
         """Compute visually readable dashed torch path (~7 px off the outline)."""
@@ -1562,9 +1710,11 @@ class CutSetupDialog(QDialog):
     def _refresh_mode_ui(self) -> None:
         self._style_toggle_pair(self.flip_mode_btn, self.place_mode_btn, self._mode == "flip")
         if self._mode == "place":
-            self.sh_help.setText("Touch a closed shape where you want\nits lead-in and lead-out.")
+            self.sh_help.setText("Touch a closed shape where you want\nits lead-in and lead-out."
+                                 "\nDrag to move the view when zoomed in.")
         else:
-            self.sh_help.setText("Touch a closed shape to switch it\nbetween outside and inside.")
+            self.sh_help.setText("Touch a closed shape to switch it\nbetween outside and inside."
+                                 "\nDrag to move the view when zoomed in.")
 
     def _style_toggle_pair(self, first: QPushButton, second: QPushButton, first_active: bool) -> None:
         first.setProperty("active", "true" if first_active else "false")
