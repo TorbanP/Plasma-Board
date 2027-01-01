@@ -167,5 +167,6 @@
   "mesh_reminder": {
     "on": "Set the PrimeWeld CUT60 to EXPANDED METAL mode (continuous pilot arc), then press OK.",
     "off": "Set the PrimeWeld CUT60 back to its normal CUT mode (non-continuous), then press OK."
-  }
+  },
+  "default_material": 0
 }

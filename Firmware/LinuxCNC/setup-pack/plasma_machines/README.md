@@ -47,6 +47,7 @@ logs a warning and skips that file instead of crashing.
 - `manufacturer` — Cutter brand (informational).
 - `manual` — Reference manual name or number (informational).
 - `material_file` — Filename of this machine's QtPlasmaC material table inside `plasma_machines/` (e.g. `"primeweld_cut60_material.cfg"`). When you switch machines, ArcRunner saves any edits you made in QtPlasmaC back to the outgoing machine's file before loading the incoming machine's file.
+- `default_material` — Optional. Material number selected whenever QtPlasmaC would normally fall back to its default material: at LinuxCNC startup, after `CLEAR`, and for `M190 P-1`. The Powermax 45XP profile sets `8` (`45A-STD | 6.4mm (1/4") Mild Steel`); the PrimeWeld CUT60 profile sets `0`, the stock default. If the field is missing, or the number is not in that machine's material table, QtPlasmaC's own default is used (the `Default material` setting on the `SETTINGS` tab, saved in the `.prefs` file). ArcRunner changes QtPlasmaC's default in memory only and does not write the `.prefs` file. A material picked by hand in the `MATERIAL` drop-down or in `CUT SETUP` is kept, and the selection is never changed while a job is running.
 
 ### Electrical & gas basics
 

@@ -1243,3 +1243,105 @@ try:
 except Exception:
     pass
 # ---- end ArcRunner anti-dive on at startup, and MESH MODE reminders ----
+
+# ---- ArcRunner default material per plasma machine (CP-71) ----
+# QtPlasmaC 2.9.10 has a built-in default material: the SETTINGS tab
+# 'Default material' drop-down, saved as 'Default material' in [GUI_OPTIONS]
+# of the .prefs file. It is selected at startup, after CLEAR, and by
+# M190 P-1. ArcRunner makes that default come from the active plasma machine
+# profile's "default_material" (8 for the Powermax 45XP) instead of the saved
+# prefs value. self.defaultMaterial is set in memory only; the prefs file is
+# not written. If the profile has no default_material, or that number is not
+# in the material table, QtPlasmaC's own default is kept (stock behaviour).
+# The selected material is changed only when it is still QtPlasmaC's own
+# default at startup or right after a plasma machine switch, and only while
+# idle, so a material picked in the MATERIAL drop-down or CUT SETUP is kept.
+try:
+    def _ar_dm_profile():
+        import os as _os, sys as _sys
+        _ms = getattr(self, 'arcrunnerMachineSelector', None)
+        try:
+            if _ms is not None and isinstance(_ms.active_profile, dict):
+                return _ms.active_profile
+        except Exception:
+            pass
+        try:
+            _dir = getattr(self.PATHS, 'CONFIGPATH', '') or _os.getcwd()
+            if _dir not in _sys.path:
+                _sys.path.insert(0, _dir)
+            import plasma_machine as _pm
+            return _pm.load_machine_profile(config_dir=_dir)
+        except Exception:
+            return None
+
+    def _ar_dm_current():
+        return int(self.w['materials_box'].currentText().split(': ', 1)[0])
+
+    def _ar_dm_stock():
+        try:
+            _v = int(self.PREFS.getpref('Default material', self.materialList[0], int, 'GUI_OPTIONS'))
+        except Exception:
+            _v = int(self.materialList[0])
+        if _v not in self.materialList:
+            _v = int(self.materialList[0])
+        return _v
+
+    def _ar_dm_idle():
+        try:
+            _st = STATUS.stat
+            _st.poll()
+            return _st.interp_state == linuxcnc.INTERP_IDLE and not getattr(_st, 'paused', False)
+        except Exception:
+            return False
+
+    def _ar_dm_select(num):
+        _idx = self.materialList.index(num)
+        if self.w['materials_box'].currentIndex() != _idx:
+            self.w['materials_box'].setCurrentIndex(_idx)
+        for _n in ('material_selector', 'conv_material'):
+            try:
+                if self.w[_n].currentIndex() != _idx:
+                    self.w[_n].setCurrentIndex(_idx)
+            except Exception:
+                pass
+
+    if getattr(self, 'materialList', None):
+        _dm_prof = _ar_dm_profile()
+        _dm_id = str((_dm_prof or {}).get('id') or '')
+        _dm_want = None
+        try:
+            _dm_cfg = (_dm_prof or {}).get('default_material', None)
+            if _dm_cfg is not None and int(_dm_cfg) in self.materialList:
+                _dm_want = int(_dm_cfg)
+        except Exception:
+            _dm_want = None
+        _dm_stock = _ar_dm_stock()
+        _dm_target = _dm_want if _dm_want is not None else _dm_stock
+        _dm_prev_id = getattr(self, '_arcrunner_dm_machine', None)
+        if _dm_prev_id is None or _dm_prev_id != _dm_id:
+            # Startup, or the plasma machine was switched (which reloads the
+            # material table and resets QtPlasmaC's default from prefs).
+            if _ar_dm_idle():
+                _dm_before = _ar_dm_current()
+                if self.defaultMaterial != _dm_target:
+                    self.defaultMaterial = _dm_target
+                try:
+                    _dm_cb = self.w['default_material']
+                    _dm_ci = self.materialList.index(_dm_target)
+                    if _dm_cb.currentIndex() != _dm_ci:
+                        _gb = self.getMaterialBusy
+                        self.getMaterialBusy = True
+                        _dm_cb.setCurrentIndex(_dm_ci)
+                        self.getMaterialBusy = _gb
+                except Exception:
+                    pass
+                if _dm_before == _dm_stock and _dm_before != _dm_target:
+                    _ar_dm_select(_dm_target)
+                self._arcrunner_dm_machine = _dm_id
+        elif self.defaultMaterial != _dm_target:
+            # Keep QtPlasmaC's default (used by CLEAR and M190 P-1) on the
+            # profile value if something reset it. Does not change the selection.
+            self.defaultMaterial = _dm_target
+except Exception:
+    pass
+# ---- end ArcRunner default material per plasma machine ----
