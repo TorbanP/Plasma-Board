@@ -1094,3 +1094,152 @@ try:
 except Exception:
     pass
 # ---- end ArcRunner colour rule ----
+
+# ---- ArcRunner anti-dive on at startup, and MESH MODE reminders (CP-70) ----
+# QtPlasmaC 2.9.10 restores the VELOCITY ANTI DIVE (cornerlock_enable) and
+# VOID ANTI DIVE (voidlock_enable) ENABLE boxes from the .prefs file at startup
+# (prefs keys 'Corner lock enable' and 'Void lock enable', section
+# ENABLE_OPTIONS), and saves them again on exit. ArcRunner turns both boxes on
+# once, on the first periodic run after startup, whatever was saved last time.
+# After that the operator can switch either one off by hand for this session;
+# the next start turns them back on. The boxes drive the HAL pins
+# qtplasmac.cornerlock_enable -> plasmac.cornerlock-enable and
+# qtplasmac.voidlock_enable -> plasmac.voidlock-enable.
+try:
+    if not getattr(self, '_arcrunner_antidive_done', False):
+        _ad_c = self.w['cornerlock_enable']
+        _ad_v = self.w['voidlock_enable']
+        if not _ad_c.isChecked():
+            _ad_c.setChecked(True)
+        if not _ad_v.isChecked():
+            _ad_v.setChecked(True)
+        self._arcrunner_antidive_done = True
+except Exception:
+    pass
+
+# MESH MODE (mesh_enable) reminder. When the operator turns MESH MODE on, a
+# reminder in the ArcRunner style says to set the plasma cutter to its
+# continuous pilot arc (expanded metal) mode; when it is turned off, a matching
+# reminder says to set the cutter back to its normal mode. The dialog is not
+# modal, so it never stops the checkbox from changing. The signal is connected
+# on the first periodic run, after startup, so the state at startup never pops
+# up a reminder. The cutter name and mode wording come from the optional
+# "mesh_reminder" block of the active plasma machine profile; without it the
+# generic "plasma cutter" wording is used.
+try:
+    if not getattr(self, '_arcrunner_mesh_hook_done', False):
+        self._arcrunner_mesh_hook_done = True
+        self._arcrunner_mesh_dialogs = []
+
+        def _ar_mesh_profile():
+            import os as _os, sys as _sys, json as _json
+            try:
+                _dir = getattr(self.PATHS, 'CONFIGPATH', '') or _os.getcwd()
+            except Exception:
+                _dir = _os.getcwd()
+            _prof = None
+            try:
+                _ms = getattr(self, 'arcrunnerMachineSelector', None)
+                if _ms is not None:
+                    _prof = _ms.active_profile
+            except Exception:
+                _prof = None
+            if not isinstance(_prof, dict):
+                try:
+                    if _dir not in _sys.path:
+                        _sys.path.insert(0, _dir)
+                    import plasma_machine as _pm
+                    _prof = _pm.load_machine_profile(config_dir=_dir)
+                except Exception:
+                    _prof = None
+            if not isinstance(_prof, dict):
+                try:
+                    _prof = _json.load(open(_os.path.join(_dir, 'plasma_machines', 'powermax45xp.json')))
+                except Exception:
+                    _prof = None
+            return _prof if isinstance(_prof, dict) else {}
+
+        def _ar_mesh_text(on):
+            _p = _ar_mesh_profile()
+            _mr = _p.get('mesh_reminder') if isinstance(_p.get('mesh_reminder'), dict) else {}
+            _name = str(_p.get('name') or '').strip()
+            if on:
+                _t = str(_mr.get('on') or '').strip()
+                if not _t:
+                    _t = ('Set the %s to its continuous pilot arc (expanded metal) mode, then press OK.'
+                          % (_name or 'plasma cutter'))
+                return 'MESH MODE ON', 'MESH MODE ON. ' + _t
+            _t = str(_mr.get('off') or '').strip()
+            if not _t:
+                _t = ('Set the %s back to its normal (non-continuous) mode, then press OK.'
+                      % (_name or 'plasma cutter'))
+            return 'MESH MODE OFF', 'MESH MODE OFF. ' + _t
+
+        def _ar_mesh_show(on):
+            from PyQt5.QtCore import Qt
+            from PyQt5.QtWidgets import QDialog, QLabel, QPushButton, QVBoxLayout, QHBoxLayout
+            _title, _msg = _ar_mesh_text(bool(on))
+            for _old in list(self._arcrunner_mesh_dialogs):
+                try:
+                    _old.close()
+                except Exception:
+                    pass
+            self._arcrunner_mesh_dialogs = []
+            try:
+                _parent = self.w['mesh_enable'].window()
+            except Exception:
+                _parent = None
+            _dlg = QDialog(_parent)
+            _dlg.setObjectName('arcrunner_tip_dialog')
+            _dlg.setWindowTitle(_title)
+            _dlg.setModal(False)
+            _dlg.setWindowFlag(Qt.WindowStaysOnTopHint, True)
+            try:
+                import tip_change as _tc
+                _dlg.setStyleSheet(_tc.DIALOG_QSS)
+            except Exception:
+                _dlg.setStyleSheet(
+                    'QDialog { background-color: #0A0F0D; border: 2px solid #00FF66; }'
+                    'QLabel { color: #d8ffe4; font-family: "IBM Plex Sans"; font-size: 14pt; }'
+                    'QPushButton { color: #5cff8d; background-color: #0b140d; border: 2px solid #5cff8d;'
+                    ' border-radius: 6px; font-size: 13pt; min-width: 140px; min-height: 54px; }')
+            _lay = QVBoxLayout(_dlg)
+            _lay.setContentsMargins(24, 18, 24, 18)
+            _lay.setSpacing(10)
+            _t = QLabel(_title, _dlg)
+            _t.setObjectName('arcrunner_tip_title')
+            _t.setAlignment(Qt.AlignCenter)
+            _lay.addWidget(_t)
+            _m = QLabel(_msg, _dlg)
+            _m.setObjectName('arcrunner_mesh_message')
+            _m.setWordWrap(True)
+            _m.setAlignment(Qt.AlignCenter)
+            _m.setMinimumWidth(520)
+            _lay.addWidget(_m)
+            _row = QHBoxLayout()
+            _row.addStretch(1)
+            _ok = QPushButton('OK', _dlg)
+            _ok.setObjectName('arcrunner_mesh_ok')
+            _ok.setAutoDefault(False)
+            _ok.clicked.connect(_dlg.close)
+            _row.addWidget(_ok)
+            _lay.addLayout(_row)
+            _dlg.setAttribute(Qt.WA_DeleteOnClose, True)
+            self._arcrunner_mesh_dialogs.append(_dlg)
+            self._arcrunner_mesh_last_dialog = _dlg
+            _dlg.show()
+            _dlg.raise_()
+            return _dlg
+
+        def _ar_mesh_changed(state):
+            try:
+                _ar_mesh_show(bool(state))
+            except Exception:
+                pass
+
+        self._arcrunner_mesh_show = _ar_mesh_show
+        self._arcrunner_mesh_text = _ar_mesh_text
+        self.w['mesh_enable'].toggled.connect(_ar_mesh_changed)
+except Exception:
+    pass
+# ---- end ArcRunner anti-dive on at startup, and MESH MODE reminders ----

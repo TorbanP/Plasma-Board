@@ -250,5 +250,9 @@
       }
     }
   },
-  "air_pressure": null
+  "air_pressure": null,
+  "mesh_reminder": {
+    "on": "Set the Powermax 45XP to CONTINUOUS PILOT ARC mode (the expanded-metal mode button on the front panel), then press OK.",
+    "off": "Set the Powermax 45XP back to its normal (non-continuous) mode, then press OK."
+  }
 }
