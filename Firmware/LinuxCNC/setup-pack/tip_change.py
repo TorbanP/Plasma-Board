@@ -2029,6 +2029,10 @@ class TipChangeController:
         suffix = ' ({})'.format(reason) if reason else ''
         self._log('Installed consumables set to {} (nozzle {}){}'.format(
             cs['name'], cs['nozzle'], suffix))
+        try:
+            self._update_wear()
+        except Exception:
+            pass
 
     # --------------------------------------------- per-set wear totals storage
     def _set_pref_key(self, set_id, stat_name):
@@ -2383,15 +2387,52 @@ class TipChangeController:
         lines.append('Install a new tip and choose NEW TIP (RESET TOTALS) when ready.')
         return lines
 
-    def _wear_indicator_text(self, st):
+    def _wear_usage_text(self, st):
+        """'used/limit' part of the status-bar TIP readout ('' if no limits)."""
         if st['torch_limit'] > 0:
-            text = 'TIP {}/{}'.format(_hm(st['torch']), _hm(st['torch_limit']))
+            text = '{}/{}'.format(_hm(st['torch']), _hm(st['torch_limit']))
             if st['pierce_limit'] > 0 and st['pierce_over'] and not st['torch_over']:
                 text += ' P{}/{}'.format(st['pierce'], st['pierce_limit'])
             return text
         if st['pierce_limit'] > 0:
-            return 'TIP P{}/{}'.format(st['pierce'], st['pierce_limit'])
+            return 'P{}/{}'.format(st['pierce'], st['pierce_limit'])
         return ''
+
+    def _wear_indicator_text(self, st):
+        usage = self._wear_usage_text(st)
+        return 'TIP ' + usage if usage else ''
+
+    # CP-68: the status-bar readout also names the installed consumable set.
+    _TIP_LABEL_MAX_PX = 380
+
+    @staticmethod
+    def _short_set_name(name):
+        """Short form of a consumable set name for the status bar."""
+        import re
+        s = str(name or '')
+        s = re.sub(r'\s*\([^)]*\)', '', s)          # '1.0 mm Tip (45-50 A)' -> '1.0 mm Tip'
+        s = s.replace(' / Dimpling', '')             # 'Marking / Dimpling' -> 'Marking'
+        s = re.sub(r'\bStandard\b', 'Std', s)        # 'Standard 45A' -> 'Std 45A'
+        return s.strip() or str(name or '')
+
+    def _tip_label_text(self, st, lbl=None):
+        """Status-bar text, e.g. 'TIP: Marking / Dimpling 0:12/3:00' or 'TIP: not set'."""
+        usage = self._wear_usage_text(st)
+        sid = self.installed_set()
+        cs = consumable_set_info(sid) if sid else None
+        if not cs:
+            return 'TIP: not set' + (' ' + usage if usage else '')
+        name = str(cs.get('name') or sid)
+        text = 'TIP: {}{}'.format(name, ' ' + usage if usage else '')
+        try:
+            if lbl is not None:
+                fm = lbl.fontMetrics()
+                if fm.horizontalAdvance(text) + 14 > self._TIP_LABEL_MAX_PX:
+                    short = self._short_set_name(name)
+                    text = 'TIP: {}{}'.format(short, ' ' + usage if usage else '')
+        except Exception:
+            pass
+        return text
 
     def _ensure_wear_ui(self):
         if self._wear_ui_ready:
@@ -2422,10 +2463,10 @@ class TipChangeController:
 
     def _update_wear(self):
         st = self.wear_status()
-        text = self._wear_indicator_text(st)
         if not self._ensure_wear_ui():
             return
         lbl = self._wear_label
+        text = self._tip_label_text(st, lbl)
         if not text:
             lbl.hide()
             return
@@ -2433,10 +2474,13 @@ class TipChangeController:
         if text != self._wear_last_text:
             lbl.setText(text)
             self._wear_last_text = text
-        cs = consumable_set_info(st.get('set_id'))
+        sid_now = self.installed_set()
+        cs = consumable_set_info(sid_now) if sid_now else None
         if cs:
-            lbl.setToolTip('{} — Torch: {} / {} | Pierces: {}'.format(
+            lbl.setToolTip('Installed tip: {} — Torch: {} / {} | Pierces: {}'.format(
                 cs['name'], _hms(st['torch']), _hms(st['torch_limit']), st['pierce']))
+        else:
+            lbl.setToolTip('No installed tip is recorded yet. It is recorded at CHANGE TIP or CYCLE START.')
         mode = 'warn' if st['over'] else 'ok'
         if mode != self._wear_last_mode:
             if mode == 'warn':
@@ -2469,6 +2513,10 @@ class TipChangeController:
         who = cs['name'] if cs else sid
         self._log('Consumable life reset for {} ({}) - was: {}'.format(
             who, reason, ', '.join('{} {}'.format(n, v) for n, v in before)))
+        try:
+            self._update_wear()
+        except Exception:
+            pass
 
     def _correct_saved_totals(self):
         """Flush live HAL pin deltas to per-set totals when QtPlasmaC saves statistics."""
