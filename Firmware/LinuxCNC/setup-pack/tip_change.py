@@ -884,12 +884,12 @@ QDialog#arcrunner_tip_dialog QWidget#arcrunner_tip_record {
     background: transparent;
 }
 QDialog#arcrunner_tip_dialog QPushButton#arcrunner_tip_choice[recommended="true"] {
-    border: 4px solid #FFB000;
+    border: 4px solid #00FF66;
 }
 QDialog#arcrunner_tip_dialog QPushButton#arcrunner_tip_choice[recommended="true"]:checked {
     color: #050906;
     background-color: #5cff8d;
-    border: 4px solid #FFB000;
+    border: 4px solid #00FF66;
 }
 QDialog#arcrunner_tip_dialog QPushButton#arcrunner_tip_motion:pressed {
     color: #0A0F0D;
@@ -2828,6 +2828,7 @@ class TipChangeController:
         row.addStretch(1)
         result = {'value': 'cancel'}
         b_go = QPushButton('START ANYWAY', dlg)
+        b_go.setObjectName('arcrunner_tip_motion')  # CP-69: starts the job, so amber
         b_cancel = QPushButton('CANCEL', dlg)
         b_go.setAutoDefault(False)
         b_cancel.setAutoDefault(False)

@@ -329,7 +329,7 @@ QComboBox#material_selector QAbstractItemView QScrollBar::sub-line:vertical {
      idle   SHEET ALIGN    - stock look
      first  SET 1ST POINT  - armed: the theme's active style (dark text on highlight green)
      second SET 2ND POINT  - armed: the theme's active style
-     reset  RESET ALIGN    - solid amber, shown while a sheet rotation is active
+     reset  RESET ALIGN    - highlight green, shown while a sheet rotation is active (not amber: it moves nothing)
    sheet_align.py clears the per-button stylesheet QtPlasmaC puts on this
    button, because a per-button stylesheet would override these rules. */
 #laser[alignState="first"], #laser[alignState="second"] {
@@ -341,16 +341,19 @@ QComboBox#material_selector QAbstractItemView QScrollBar::sub-line:vertical {
     color: #050906;
     background-color: #00FF66;
 }
+/* CP-69: RESET ALIGN only clears the rotation and moves nothing, so it is not
+   amber. It uses the theme's active style (dark text on highlight green) so it
+   still stands out while a sheet rotation is active. */
 #laser[alignState="reset"] {
-    color: #0A0F0D;
-    background-color: #FFB000;
-    border: 1px solid #FFB000;
+    color: #050906;
+    background-color: #00FF66;
+    border: 1px solid #00FF66;
     font-weight: 700;
 }
 #laser[alignState="reset"]:pressed {
-    color: #0A0F0D;
-    background-color: #CC8D00;
-    border: 1px solid #CC8D00;
+    color: #050906;
+    background-color: #00CC52;
+    border: 1px solid #00CC52;
 }
 
 /* ArcRunner preview tap-to-go (preview_goto.py) */
@@ -420,4 +423,142 @@ QComboBox#material_selector QAbstractItemView QScrollBar::sub-line:vertical {
 #preview_goto_cancel:pressed {
     background-color: #00FF66;
     color: #050906;
+}
+
+/* ArcRunner colour rule (CP-69):
+     amber (#FFB000 background, black text, #CC8D00 pressed) = this button moves the machine
+     red   (#FF3B3B background, black text, #C62828 pressed) = stop / E-STOP only
+   Buttons that only open a window, change a setting or record something stay green.
+   Stock QtPlasmaC puts its own per-button stylesheet on the jog and cut-recovery
+   buttons; user_periodic.py clears those so the rules below can style them. */
+
+/* Jog D-pad: moves the machine while held. */
+#jog_x_minus, #jog_x_plus,
+#jog_y_minus, #jog_y_plus,
+#jog_z_minus, #jog_z_plus {
+    color: #0A0F0D;
+    background-color: #FFB000;
+    border: 2px solid #FFB000;
+}
+#jog_x_minus:hover, #jog_x_plus:hover,
+#jog_y_minus:hover, #jog_y_plus:hover,
+#jog_z_minus:hover, #jog_z_plus:hover {
+    color: #0A0F0D;
+    background-color: #FFC233;
+    border: 2px solid #FFC233;
+}
+#jog_x_minus:pressed, #jog_x_plus:pressed,
+#jog_y_minus:pressed, #jog_y_plus:pressed,
+#jog_z_minus:pressed, #jog_z_plus:pressed {
+    color: #0A0F0D;
+    background-color: #CC8D00;
+    border: 2px solid #FFE3A3;
+}
+#jog_x_minus:disabled, #jog_x_plus:disabled,
+#jog_y_minus:disabled, #jog_y_plus:disabled,
+#jog_z_minus:disabled, #jog_z_plus:disabled {
+    color: #6b5426;
+    background-color: #3a2c0c;
+    border: 2px solid #4a3815;
+}
+
+/* Homing moves the axes. */
+#home_all, #home_x, #home_y, #home_z {
+    color: #0A0F0D;
+    background-color: #FFB000;
+    border: 1px solid #FFB000;
+    font-weight: 700;
+}
+#home_all:pressed, #home_x:pressed, #home_y:pressed, #home_z:pressed {
+    color: #0A0F0D;
+    background-color: #CC8D00;
+    border: 1px solid #CC8D00;
+}
+#home_all:disabled, #home_x:disabled, #home_y:disabled, #home_z:disabled {
+    color: #6b5426;
+    background-color: #3a2c0c;
+    border: 1px solid #4a3815;
+}
+
+/* CYCLE START (and CYCLE RESUME, the same button while paused) starts motion. */
+#run {
+    color: #0A0F0D;
+    background-color: #FFB000;
+    border: 1px solid #FFB000;
+    font-weight: 700;
+}
+#run:pressed {
+    color: #0A0F0D;
+    background-color: #CC8D00;
+    border: 1px solid #CC8D00;
+}
+#run:disabled {
+    color: #6b5426;
+    background-color: #3a2c0c;
+    border: 1px solid #4a3815;
+}
+
+/* Cut recovery: the direction arrows, REV and FWD move the torch. CANCEL MOVE does not. */
+#cut_rec_n, #cut_rec_ne, #cut_rec_e, #cut_rec_se,
+#cut_rec_s, #cut_rec_sw, #cut_rec_w, #cut_rec_nw,
+#cut_rec_fwd, #cut_rec_rev {
+    color: #0A0F0D;
+    background-color: #FFB000;
+    border: 1px solid #FFB000;
+}
+#cut_rec_n:pressed, #cut_rec_ne:pressed, #cut_rec_e:pressed, #cut_rec_se:pressed,
+#cut_rec_s:pressed, #cut_rec_sw:pressed, #cut_rec_w:pressed, #cut_rec_nw:pressed,
+#cut_rec_fwd:pressed, #cut_rec_rev:pressed {
+    color: #0A0F0D;
+    background-color: #CC8D00;
+    border: 1px solid #CC8D00;
+}
+#cut_rec_n:disabled, #cut_rec_ne:disabled, #cut_rec_e:disabled, #cut_rec_se:disabled,
+#cut_rec_s:disabled, #cut_rec_sw:disabled, #cut_rec_w:disabled, #cut_rec_nw:disabled,
+#cut_rec_fwd:disabled, #cut_rec_rev:disabled {
+    color: #6b5426;
+    background-color: #3a2c0c;
+    border: 1px solid #4a3815;
+}
+
+/* Stop buttons are red. */
+#abort {
+    color: #0A0F0D;
+    background-color: #FF3B3B;
+    border: 1px solid #FF3B3B;
+    font-weight: 700;
+}
+#abort:pressed {
+    color: #FFFFFF;
+    background-color: #C62828;
+    border: 1px solid #C62828;
+}
+#abort:disabled {
+    color: #7a3030;
+    background-color: #3a1010;
+    border: 1px solid #5a1a1a;
+}
+
+/* E-STOP: red while the machine is usable (ready to stop it).
+   Tripped (checked): dark red with white text and a bright red outline, so the
+   tripped state is clearly different. Press E-STOP again to reset it. */
+#estop,
+#estop:checked:pressed,
+#estop:disabled {
+    color: #0A0F0D;
+    background: #FF3B3B;
+    border: 2px solid #FF3B3B;
+    font-weight: 700;
+}
+#estop:pressed {
+    color: #FFFFFF;
+    background: #C62828;
+    border: 2px solid #C62828;
+}
+#estop:checked,
+#estop:disabled:checked {
+    color: #FFFFFF;
+    background: #6E0F0F;
+    border: 3px solid #FF3B3B;
+    font-weight: 700;
 }

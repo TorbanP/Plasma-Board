@@ -1043,3 +1043,54 @@ try:
 except Exception:
     pass
 # ---- end ArcRunner FRAME SPEED ----
+
+# ---- ArcRunner colour rule: amber = moves the machine, red = stop (CP-69) ----
+# QtPlasmaC puts its own per-button stylesheet on the user buttons, the jog
+# buttons and the cut-recovery buttons, and a per-button stylesheet overrides
+# qtplasmac_custom.qss. This block runs about every 100 ms and keeps the
+# ArcRunner colours on those buttons, re-applying them if QtPlasmaC repaints.
+#   amber #FFB000 / black text / #CC8D00 pressed: PROBE TEST, BOX FRAME,
+#         BAND FRAME, CHANGE TIP, SAFE PARK, GOTO HOME, cut-recovery moves.
+#   red   #FF3B3B: CYCLE STOP and E-STOP (styled in qtplasmac_custom.qss).
+# Nothing under /usr/share/qtvcp is modified.
+try:
+    _AR_AMBER_QSS = (
+        'QPushButton { color: #0A0F0D; background-color: #FFB000; border: 1px solid #FFB000; font-weight: 700; } '
+        'QPushButton:hover { color: #0A0F0D; background-color: #FFC233; border: 1px solid #FFC233; } '
+        'QPushButton:pressed { color: #0A0F0D; background-color: #CC8D00; border: 1px solid #CC8D00; } '
+        'QPushButton:disabled { color: #6b5426; background-color: #3a2c0c; border: 1px solid #4a3815; }'
+    )
+    try:
+        _ar_codes = self.iniButtonCodes
+    except Exception:
+        _ar_codes = []
+    for _n in range(1, len(_ar_codes)):
+        _c = (_ar_codes[_n] or '').strip().lower()
+        _moves = (_c.startswith('probe-test') or _c.startswith('framing')
+                  or 'band_frame.py' in _c or _c.startswith('change-consumables')
+                  or ('g53' in _c and ('g0' in _c or 'g00' in _c)))
+        if not _moves:
+            continue
+        try:
+            _mb = self.w['button_{}'.format(_n)]
+        except Exception:
+            continue
+        # CHANGE TIP: tip_change.py gives it its own amber stylesheet (same
+        # colours, slightly different disabled shade). Leave that one alone so
+        # the two do not overwrite each other; otherwise apply the amber here.
+        if _c.startswith('change-consumables') and '#FFB000' in _mb.styleSheet():
+            continue
+        if _mb.styleSheet() != _AR_AMBER_QSS:
+            _mb.setStyleSheet(_AR_AMBER_QSS)
+    # Cut-recovery direction arrows: stock per-button stylesheet locks the background.
+    for _rn in ('cut_rec_n', 'cut_rec_ne', 'cut_rec_e', 'cut_rec_se',
+                'cut_rec_s', 'cut_rec_sw', 'cut_rec_w', 'cut_rec_nw'):
+        try:
+            _rb = self.w[_rn]
+        except Exception:
+            continue
+        if _rb.styleSheet() != '':
+            _rb.setStyleSheet('')
+except Exception:
+    pass
+# ---- end ArcRunner colour rule ----
