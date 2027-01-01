@@ -1368,6 +1368,63 @@ QFrame#arcrunner_park_panel QLabel#arcrunner_park_steps {
     font-weight: 600;
     padding: 4px 6px;
 }
+/* CP-67: idle tip picker (no button here moves the machine, so none is amber). */
+QFrame#arcrunner_park_panel QLabel#arcrunner_park_prompt {
+    color: #d8ffe4;
+    font-family: "IBM Plex Sans";
+    font-size: 16pt;
+    font-weight: 600;
+    padding: 2px 4px;
+}
+QFrame#arcrunner_park_panel QPushButton {
+    color: #5cff8d;
+    background-color: #0b140d;
+    border: 2px solid #5cff8d;
+    border-radius: 6px;
+    font-family: "IBM Plex Sans";
+    font-size: 12.5pt;
+    font-weight: 600;
+    min-width: 160px;
+    min-height: 54px;
+    padding: 6px 14px;
+    margin: 4px;
+}
+QFrame#arcrunner_park_panel QPushButton:hover {
+    color: #66ffa6;
+    border: 2px solid #66ffa6;
+    background-color: #0f2a1a;
+}
+QFrame#arcrunner_park_panel QPushButton:pressed {
+    color: #050906;
+    background-color: #00ff66;
+    border: 2px solid #b9ffd6;
+}
+QFrame#arcrunner_park_panel QPushButton:disabled {
+    color: #3d634a;
+    background-color: #080f0a;
+    border: 2px solid #264230;
+}
+QFrame#arcrunner_park_panel QPushButton#arcrunner_tip_choice {
+    text-align: left;
+    font-family: "IBM Plex Mono";
+    font-size: 11pt;
+    min-width: 760px;
+    min-height: 70px;
+    padding: 6px 18px;
+}
+QFrame#arcrunner_park_panel QPushButton#arcrunner_tip_choice:checked {
+    color: #050906;
+    background-color: #5cff8d;
+    border: 2px solid #b9ffd6;
+}
+QFrame#arcrunner_park_panel QPushButton#arcrunner_tip_choice[recommended="true"] {
+    border: 4px solid #00FF66;
+}
+QFrame#arcrunner_park_panel QPushButton#arcrunner_tip_choice[recommended="true"]:checked {
+    color: #050906;
+    background-color: #5cff8d;
+    border: 4px solid #b9ffd6;
+}
 QFrame#arcrunner_park_panel QPushButton#arcrunner_park_close {
     color: #5cff8d;
     background-color: #0b140d;
@@ -1421,6 +1478,7 @@ class TipChangeController:
         self._idle_cc_arrived = False
         self._idle_panel_active = False
         self._idle_panel_dismissed = False
+        self._idle_tip_recorded = False
         self._baseline = self._load_baseline()
 
         # Per-set consumable wear tracking
@@ -1780,6 +1838,7 @@ class TipChangeController:
         )
         self._idle_cc_moving = True
         self._idle_cc_target_text = target_txt
+        self._idle_tip_recorded = False
         self._idle_panel_dismissed = False
         self._idle_cc_arrived = False
         btn = self._get_cc_button()
@@ -3130,7 +3189,20 @@ class TipChangeController:
                     return None
                 self.set_installed_set(picked, 'initial selection')
 
-            while True:
+            recorded_idle = bool(getattr(self, '_idle_tip_recorded', False))
+            self._idle_tip_recorded = False
+            skip_tip_question = False
+            if recorded_idle and self.installed_set():
+                if self.installed_set() == initial['set_id']:
+                    skip_tip_question = True
+                    nm = CONSUMABLE_SETS[self.installed_set()]['name']
+                    self._log('Cycle start: tip already recorded at idle CHANGE TIP ({}); tip question skipped'.format(nm))
+                    self._status_msg('Tip already recorded at CHANGE TIP: {}. Starting job.'.format(nm), 6000)
+                else:
+                    self._log('Cycle start: tip recorded at idle CHANGE TIP ({}) differs from the job set ({}); asking'.format(
+                        self.installed_set(), initial['set_id']))
+
+            while not skip_tip_question:
                 choice = self._ask_cycle_start(prog_info)
                 if choice == 'cancel':
                     self._log('Cycle start cancelled at the tip-change prompt')
@@ -3657,14 +3729,14 @@ class TipChangeController:
     def _park_panel_texts(self, mode):
         """(title, steps list, status message) for the parked panel."""
         if mode == 'idle':
-            title = 'TORCH AT TIP CHANGE POSITION'
+            title = 'TORCH PARKED FOR TIP CHANGE'
             steps = [
-                '1.  Swap the tip (you can jog the torch if needed).',
-                '2.  The torch stays here — there is no automatic return.',
-                '     Jog it away when you are done.',
-                '3.  Record the installed tip at the next CYCLE START prompt.',
+                'Swap the tip, then pick the tip you installed and press NEW TIP or SAME TIP.',
+                'The torch stays here (no automatic return). You can jog it if needed.',
             ]
-            status = 'CHANGE TIP: swap the tip. No automatic return. Record the tip at the next CYCLE START.'
+            status = ('TORCH PARKED FOR TIP CHANGE: swap the tip, then pick the tip you installed '
+                      'and press NEW TIP or SAME TIP. No automatic return: move the torch back '
+                      'with the jog controls or GOTO HOME.')
         else:
             title = 'TORCH PARKED FOR TIP CHANGE'
             steps = [
@@ -3688,7 +3760,7 @@ class TipChangeController:
         pnl.setFocusPolicy(Qt.NoFocus)
         pnl.setStyleSheet(PARK_PANEL_QSS)
         lay = QVBoxLayout(pnl)
-        lay.setContentsMargins(26, 18, 26, 18)
+        lay.setContentsMargins(14, 18, 14, 18)
         lay.setSpacing(8)
         t = QLabel('', pnl)
         t.setObjectName('arcrunner_park_title')
@@ -3719,7 +3791,160 @@ class TipChangeController:
         pnl._ar_install = inst
         pnl._ar_steps = steps
         pnl._ar_close = b
+        self._build_idle_picker(pnl, lay)
         return pnl
+
+    # ------------------------------------------------- CP-67 idle tip picker
+    def _build_idle_picker(self, pnl, lay):
+        """Add the tip picker shown in the idle parked panel (hidden in paused mode)."""
+        from PyQt5.QtCore import Qt
+        from PyQt5.QtWidgets import QWidget, QLabel, QPushButton, QVBoxLayout, QHBoxLayout, QButtonGroup
+        pick = QWidget(pnl)
+        pick.setObjectName('arcrunner_park_picker')
+        pl = QVBoxLayout(pick)
+        pl.setContentsMargins(0, 0, 0, 0)
+        pl.setSpacing(6)
+        group = QButtonGroup(pick)
+        group.setExclusive(True)
+        pnl._ar_pick_state = {'selected': None, 'rec': None}
+        pnl._ar_pick_buttons = {}
+        pnl._ar_pick_group = group
+        for sid in CONSUMABLE_SET_ORDER:
+            b = QPushButton('', pick)
+            b.setObjectName('arcrunner_tip_choice')
+            b.setCheckable(True)
+            b.setAutoDefault(False)
+            b.setDefault(False)
+            b.setFocusPolicy(Qt.NoFocus)
+            group.addButton(b)
+            def _tog(checked, v=sid):
+                if checked:
+                    pnl._ar_pick_state['selected'] = v
+                    self._sync_idle_picker(pnl)
+            b.toggled.connect(_tog)
+            pl.addWidget(b)
+            pnl._ar_pick_buttons[sid] = b
+        hint = QLabel('Tap the tip you installed above, then press NEW TIP or SAME TIP.', pick)
+        hint.setObjectName('arcrunner_tip_note')
+        hint.setAlignment(Qt.AlignCenter)
+        pl.addWidget(hint)
+        row = QHBoxLayout()
+        b_prev = QPushButton('KEEP PREVIOUS\nTIP RECORD', pick)
+        b_new = QPushButton('NEW TIP\n(RESET TOTALS)', pick)
+        b_same = QPushButton('SAME TIP\n(KEEP TOTALS)', pick)
+        for x in (b_prev, b_new, b_same):
+            x.setAutoDefault(False)
+            x.setDefault(False)
+            x.setFocusPolicy(Qt.NoFocus)
+        # Everyone in the shop is right-handed: the action buttons go on the right.
+        row.addWidget(b_prev)
+        row.addStretch(1)
+        row.addWidget(b_new)
+        row.addWidget(b_same)
+        pl.addLayout(row)
+        b_new.clicked.connect(lambda _c=False: self._idle_picker_record('reset'))
+        b_same.clicked.connect(lambda _c=False: self._idle_picker_record('keep'))
+        b_prev.clicked.connect(lambda _c=False: self._idle_picker_keep_previous())
+        # Insert the picker above the CLOSE row.
+        lay.insertWidget(max(0, lay.count() - 1), pick)
+        pnl._ar_pick = pick
+        pnl._ar_pick_hint = hint
+        pnl._ar_pick_prev = b_prev
+        pnl._ar_pick_new = b_new
+        pnl._ar_pick_same = b_same
+        # Keep button sizes against the app stylesheet (same keeper as the tip dialogs).
+        try:
+            flt = _tip_size_filter_class()(pnl)
+            pnl._ar_size_filter = flt
+            pnl.installEventFilter(flt)
+            for x in pick.findChildren(QPushButton):
+                x.installEventFilter(flt)
+        except Exception:
+            pass
+        pick.hide()
+
+    def _sync_idle_picker(self, pnl):
+        has = pnl._ar_pick_state['selected'] in CONSUMABLE_SETS
+        pnl._ar_pick_new.setEnabled(has)
+        pnl._ar_pick_same.setEnabled(has)
+        pnl._ar_pick_hint.setVisible(not has)
+
+    def _fill_idle_picker(self, pnl):
+        """Refresh the set buttons and preselect the recommended (or installed) set."""
+        ph_name, rec_id, _amps = self._next_tip_info()
+        if rec_id not in CONSUMABLE_SETS:
+            rec_id = None
+        current = self.installed_set()
+        pre = rec_id or (current if current in CONSUMABLE_SETS else None)
+        pnl._ar_pick_state['rec'] = rec_id
+        pnl._ar_pick_state['selected'] = None
+        grp = pnl._ar_pick_group
+        grp.setExclusive(False)
+        for sid, b in pnl._ar_pick_buttons.items():
+            b.setChecked(False)
+        grp.setExclusive(True)
+        for sid, b in pnl._ar_pick_buttons.items():
+            cs = CONSUMABLE_SETS[sid]
+            tags = []
+            if sid == rec_id:
+                tags.append('RECOMMENDED')
+            if sid == current:
+                tags.append('INSTALLED NOW')
+            tag_str = '   [{}]'.format(' / '.join(tags)) if tags else ''
+            b.setText('{}{}   ({})\n{}\n{}'.format(
+                cs['name'], tag_str, self._set_usage_summary(sid),
+                cs['parts_line1'], cs['parts_line2']))
+            b.setProperty('recommended', sid == rec_id)
+            b.style().unpolish(b)
+            b.style().polish(b)
+        if pre in pnl._ar_pick_buttons:
+            pnl._ar_pick_buttons[pre].setChecked(True)
+        self._sync_idle_picker(pnl)
+        try:
+            _fit_tip_dialog_buttons(pnl)
+        except Exception:
+            pass
+
+    def _idle_picker_record(self, action):
+        pnl = getattr(self, '_park_panel', None)
+        if pnl is None or getattr(pnl, '_ar_mode', '') != 'idle':
+            return
+        sid = pnl._ar_pick_state['selected']
+        if sid not in CONSUMABLE_SETS:
+            return
+        # Same recording as _after_tip_change.
+        self.set_installed_set(sid, 'idle CHANGE TIP')
+        if action == 'reset':
+            self.reset_consumables('idle CHANGE TIP', set_id=sid)
+        else:
+            self._log('Consumable totals kept for {} after idle CHANGE TIP'.format(
+                CONSUMABLE_SETS[sid]['name']))
+        self._idle_tip_recorded = True
+        self._idle_panel_active = False
+        self._idle_panel_dismissed = True
+        self._hide_park_panel()
+        how = 'new tip, totals reset' if action == 'reset' else 'totals kept'
+        msg = 'Tip recorded: {} ({}). Move the torch back with the jog controls or GOTO HOME.'.format(
+            CONSUMABLE_SETS[sid]['name'], how)
+        self._status_msg(msg, 15000)
+        self._park_status_text = ''
+        self._log(msg)
+
+    def _idle_picker_keep_previous(self):
+        pnl = getattr(self, '_park_panel', None)
+        if pnl is None or getattr(pnl, '_ar_mode', '') != 'idle':
+            return
+        self._idle_panel_active = False
+        self._idle_panel_dismissed = True
+        self._hide_park_panel()
+        cur = self.installed_set()
+        cs = consumable_set_info(cur) if cur else None
+        who = ' ({})'.format(cs['name']) if cs else ''
+        msg = ('Tip record not changed{}. The next CYCLE START will ask about the tip. '
+               'Move the torch back with the jog controls or GOTO HOME.').format(who)
+        self._status_msg(msg, 15000)
+        self._park_status_text = ''
+        self._log(msg)
 
     def _place_left(self, wdg, width_limit=930):
         """Place a window centred in the preview area (left part of the 1920x1080 screen)."""
@@ -3757,7 +3982,14 @@ class TipChangeController:
             lines = _install_info_lines(ph_name, sid, amps)
             pnl._ar_install.setText('\n'.join(lines))
             pnl._ar_install.setVisible(bool(lines))
-            pnl._ar_close.setVisible(mode == 'idle')
+            pnl._ar_close.setVisible(False)
+            pick = getattr(pnl, '_ar_pick', None)
+            if pick is not None:
+                if mode == 'idle':
+                    self._fill_idle_picker(pnl)
+                    pick.show()
+                else:
+                    pick.hide()
             pnl._ar_mode = mode
             self._place_left(pnl)
             pnl.show()
