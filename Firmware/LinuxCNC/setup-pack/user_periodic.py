@@ -96,7 +96,10 @@ except Exception:
 # 1. CONTINUOUS (#jogincrements): a plain combo box draws its text on the left.
 #    Making it editable gives it a line edit, which is set read-only and centred,
 #    so CONTINUOUS and the step sizes show in the middle. The line edit ignores
-#    mouse clicks, so a tap anywhere on CONTINUOUS still opens the drop-down list.
+#    mouse clicks, but that alone does NOT open the list: an editable combo box
+#    only opens its drop-down when the arrow is clicked, and the ArcRunner
+#    stylesheet makes every combo box arrow 0 px wide. So a click filter on
+#    CONTINUOUS (below) opens the drop-down list on any tap.
 # 2. Top row: CONTINUOUS is lined up with the left edge of the X- button and
 #    FAST / SLOW with the right edge of the Z+ button (a stretch between them
 #    pushes them apart). Their 64 px height comes from torban_ca.qss.
@@ -123,6 +126,34 @@ try:
             _le.setFocusPolicy(Qt.NoFocus)
         if _le.font() != _ji.font():
             _le.setFont(_ji.font())
+
+    # Click filter: open the step list on a tap anywhere on CONTINUOUS.
+    # Installed once; the reference is kept on the combo box so it is not
+    # garbage-collected.
+    if getattr(_ji, '_arcrunner_popup_filter', None) is None:
+        from PyQt5.QtCore import QObject, QEvent
+
+        class _ArcRunnerJogIncPopupFilter(QObject):
+            def eventFilter(self, obj, ev):
+                if ev.type() == QEvent.MouseButtonPress:
+                    if ev.button() == Qt.LeftButton and obj.isEnabled():
+                        obj.showPopup()
+                    return True
+                if ev.type() == QEvent.MouseButtonRelease:
+                    return True
+                return False
+
+        _ji._arcrunner_popup_filter = _ArcRunnerJogIncPopupFilter(_ji)
+        _ji.installEventFilter(_ji._arcrunner_popup_filter)
+
+    # Taller rows in the step list (at least 48 px, easy to tap). The
+    # stylesheet rule for these rows is ignored by Qt while the combo box is
+    # editable, but an editable combo box does honour a per-item size hint.
+    from PyQt5.QtCore import QSize
+    for _i in range(_ji.count()):
+        _sh = _ji.itemData(_i, Qt.SizeHintRole)
+        if _sh is None or _sh.height() < 48:
+            _ji.setItemData(_i, QSize(0, 48), Qt.SizeHintRole)
 
     _top = self.w['frame_18'].layout()
     if not getattr(self, '_arcrunner_jog_top_done', False) and _top is not None:

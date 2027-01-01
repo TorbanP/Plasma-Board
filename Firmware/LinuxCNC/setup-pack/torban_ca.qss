@@ -190,6 +190,25 @@ QComboBox#jogincrements:disabled QLineEdit {
     color: #3C5A48;
 }
 
+/* CONTINUOUS drop-down list: rows at least 48 px tall so each step is easy
+   to tap on the touchscreen, with readable 13 pt text. */
+QComboBox#jogincrements QAbstractItemView {
+    color: #00FF66;
+    background-color: #0A0F0D;
+    border: 2px solid #00FF66;
+    font-family: "Oxanium";
+    font-size: 13pt;
+    font-weight: 600;
+    outline: none;
+    selection-color: #050906;
+    selection-background-color: #00FF66;
+}
+
+QComboBox#jogincrements QAbstractItemView::item {
+    min-height: 48px;
+    padding-left: 10px;
+}
+
 #jog_slow {
     min-width: 60px;
     max-width: 60px;
